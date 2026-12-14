@@ -5,12 +5,19 @@
 // common text line spacing for the Font4 x 1.2 areas
 static constexpr int32_t LINE_H = 34;
 
-// create a PSRAM sprite with the standard text settings and background
+// prepare a canvas for drawing: the PSRAM sprite is allocated on first use and
+// kept (the canvases are function-local statics) to avoid allocating and
+// freeing ~1.7 MB of PSRAM on every refresh. Text settings and background are
+// reset on every call.
 static void init_canvas(M5Canvas &canvas, int32_t w, int32_t h,
                         const lgfx::IFont *font, float text_size,
                         uint32_t bg_color) {
-  canvas.setPsram(true);
-  canvas.createSprite(w, h);
+  if (canvas.getBuffer() == nullptr) {
+    canvas.setPsram(true);
+    if (canvas.createSprite(w, h) == nullptr) {
+      log_e("sprite allocation failed (%ld x %ld)", (long)w, (long)h);
+    }
+  }
   canvas.setFont(font);
   canvas.setTextSize(text_size);
   canvas.setTextDatum(top_left);
@@ -39,7 +46,7 @@ static int32_t bar_height(float value, float max_value) {
 // power/charging display (wifi ui is to the right of it)
 void display_power_ui() {
   auto bat_info = get_power();
-  M5Canvas pwr_canvas(&M5.Display);
+  static M5Canvas pwr_canvas(&M5.Display);
   init_status_canvas(pwr_canvas);
   pwr_canvas.setTextColor(WHITE);
   // battery icon
@@ -80,7 +87,7 @@ void display_power_ui() {
 
 // date-time display
 void display_date_time_ui() {
-  M5Canvas dt_canvas(&M5.Display);
+  static M5Canvas dt_canvas(&M5.Display);
   init_status_canvas(dt_canvas);
   dt_canvas.setTextColor(WHITE);
   dt_canvas.setCursor(0, 4);
@@ -102,7 +109,7 @@ void display_date_time_ui() {
 // mpd player (status bar) and now playing info
 void display_mpd_ui(MPD_Client *mpd_cli) {
   // mpd player
-  M5Canvas mpd_canvas(&M5.Display);
+  static M5Canvas mpd_canvas(&M5.Display);
   init_status_canvas(mpd_canvas);
   mpd_canvas.setCursor(0, 4);
   const auto &player = mpd_cli->get_player();
@@ -111,7 +118,7 @@ void display_mpd_ui(MPD_Client *mpd_cli) {
   mpd_canvas.printf("%s@%s", player.player_name, player.player_ip);
   mpd_canvas.pushSprite(UI_MPD_PLAYER_X, UI_MPD_PLAYER_Y);
   // now playing info
-  M5Canvas pl_canvas(&M5.Display);
+  static M5Canvas pl_canvas(&M5.Display);
   init_area_canvas(pl_canvas, UI_MPD_H, BG_COLOR);
   pl_canvas.setTextColor(playing ? ORANGE : DARKGREY);
   int32_t y = 4;
@@ -129,7 +136,7 @@ void display_mpd_ui(MPD_Client *mpd_cli) {
 // P1 dongle: text, bar chart and chart labels
 void display_dongle_ui(const P1_DATA &dongle_data) {
   // text
-  M5Canvas p1_canvas(&M5.Display);
+  static M5Canvas p1_canvas(&M5.Display);
   init_area_canvas(p1_canvas, UI_P1_TEXT_H, P1_BG_COLOR);
   int32_t y = 10;
   p1_canvas.setCursor(0, y);
@@ -175,16 +182,27 @@ void display_dongle_ui(const P1_DATA &dongle_data) {
       {225, SUN_COLOR, dongle_data.power_returned, MAX_KW, "Out"},
       {305, PEAK_COLOR, dongle_data.highest_peak_pwr, MAX_KW, "Peak"},
   };
-  M5Canvas ch_canvas(&M5.Display);
+  static M5Canvas ch_canvas(&M5.Display);
   init_area_canvas(ch_canvas, UI_CHART_H, CH_BG_COLOR);
+  // values above the bars: unscaled Font4 so e.g. "12.3" fits the 70 px bar
+  // pitch; clamped so a full-height bar still shows its value (over the bar)
+  ch_canvas.setTextSize(1.0);
+  ch_canvas.setTextDatum(bottom_center);
+  ch_canvas.setTextColor(BLACK);
+  const int32_t value_min_y = ch_canvas.fontHeight() + 2;
   for (const auto &bar : bars) {
     int32_t h = bar_height(bar.value, bar.max_value);
-    ch_canvas.fillRect(bar.x, UI_CHART_H - h, BAR_W, h, bar.color);
+    int32_t top = UI_CHART_H - h;
+    ch_canvas.fillRect(bar.x, top, BAR_W, h, bar.color);
+    char value[16];
+    snprintf(value, sizeof(value), "%.1f", bar.value);
+    ch_canvas.drawString(value, bar.x + BAR_W / 2,
+                         std::max(top - 4, value_min_y));
   }
   ch_canvas.pushSprite(0, UI_CHART_Y);
 
   // chart labels
-  M5Canvas lbl_canvas(&M5.Display);
+  static M5Canvas lbl_canvas(&M5.Display);
   init_area_canvas(lbl_canvas, UI_LABELS_H, BLACK);
   lbl_canvas.setTextColor(WHITE);
   for (const auto &bar : bars) {
