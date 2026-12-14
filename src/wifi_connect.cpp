@@ -1,13 +1,14 @@
 #include "wifi_connect.h"
 #include "nvs_config.h"
+#include "ui.h"
 
 static NETWORK_CFG cfg;
 
-// wifi connection, with ui: 360,0 .. 720,32
+// wifi connection, with ui in the status bar (UI_WIFI_X, UI_WIFI_Y)
 void connect_wifi() {
   M5Canvas wifi_canvas(&M5.Display);
   wifi_canvas.setPsram(true);
-  wifi_canvas.createSprite(360, 32);
+  wifi_canvas.createSprite(UI_HALF_W, UI_STATUS_H);
   wifi_canvas.setFont(&fonts::FreeMonoBold12pt7b);
   wifi_canvas.setTextDatum(top_left);
   wifi_canvas.setTextColor(WHITE);
@@ -15,7 +16,7 @@ void connect_wifi() {
   if (!read_wifi(cfg)) {
     wifi_canvas.setTextColor(RED);
     wifi_canvas.drawString("no wifi config", 0, 4);
-    wifi_canvas.pushSprite(360, 0);
+    wifi_canvas.pushSprite(UI_WIFI_X, UI_WIFI_Y);
     wifi_canvas.deleteSprite();
     vTaskDelay(10000);
     return;
@@ -38,7 +39,7 @@ void connect_wifi() {
       wifi_canvas.setTextColor(RED);
     }
     wifi_canvas.drawString(cfg.ssid, 0, 4);
-    wifi_canvas.pushSprite(360, 0);
+    wifi_canvas.pushSprite(UI_WIFI_X, UI_WIFI_Y);
     if (++i > 100) {
       break;
     }
@@ -52,7 +53,7 @@ void connect_wifi() {
     wifi_canvas.setTextColor(RED);
     wifi_canvas.drawString(cfg.ssid, 0, 4);
   }
-  wifi_canvas.pushSprite(360, 0);
+  wifi_canvas.pushSprite(UI_WIFI_X, UI_WIFI_Y);
   wifi_canvas.deleteSprite();
 }
 

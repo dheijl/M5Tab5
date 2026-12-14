@@ -2,14 +2,45 @@
 
 #include <algorithm>
 
-// power/charging display 0,0 .. 360,32 (wifi ui is 360,0 .. 720,32)
+// common text line spacing for the Font4 x 1.2 areas
+static constexpr int32_t LINE_H = 34;
+
+// create a PSRAM sprite with the standard text settings and background
+static void init_canvas(M5Canvas &canvas, int32_t w, int32_t h,
+                        const lgfx::IFont *font, float text_size,
+                        uint32_t bg_color) {
+  canvas.setPsram(true);
+  canvas.createSprite(w, h);
+  canvas.setFont(font);
+  canvas.setTextSize(text_size);
+  canvas.setTextDatum(top_left);
+  canvas.setTextWrap(false, false);
+  canvas.setBaseColor(bg_color);
+  canvas.fillScreen(bg_color);
+}
+
+// status bar (power, wifi, date/time, mpd player) canvases
+static void init_status_canvas(M5Canvas &canvas) {
+  init_canvas(canvas, UI_HALF_W, UI_STATUS_H, &fonts::FreeMonoBold12pt7b, 1.0,
+              BLACK);
+}
+
+// big text / chart canvases
+static void init_area_canvas(M5Canvas &canvas, int32_t h, uint32_t bg_color) {
+  init_canvas(canvas, UI_FULL_W, h, &fonts::Font4, 1.2, bg_color);
+}
+
+// bar height in pixels for value on a 0..max_value scale, clamped to the chart
+static int32_t bar_height(float value, float max_value) {
+  int32_t h = (int32_t)roundf(value * UI_CHART_H / max_value);
+  return std::clamp<int32_t>(h, 0, UI_CHART_H);
+}
+
+// power/charging display (wifi ui is to the right of it)
 void display_power_ui() {
   auto bat_info = get_power();
   M5Canvas pwr_canvas(&M5.Display);
-  pwr_canvas.setPsram(true);
-  pwr_canvas.createSprite(360, 32);
-  pwr_canvas.setFont(&fonts::FreeMonoBold12pt7b);
-  pwr_canvas.setTextDatum(top_left);
+  init_status_canvas(pwr_canvas);
   pwr_canvas.setTextColor(WHITE);
   // battery icon
   if (bat_info.bat_present) {
@@ -37,196 +68,127 @@ void display_power_ui() {
   pwr_canvas.setTextDatum(top_left);
   // battery current (+ = charge / - = discharge)
   pwr_canvas.setTextColor(bat_info.bat_current > 0 ? GREEN : WHITE);
-  pwr_canvas.drawString(
-      (std::to_string(bat_info.bat_current) + std::string(" mA")).c_str(), 140,
-      4);
+  pwr_canvas.drawString((std::to_string(bat_info.bat_current) + " mA").c_str(),
+                        140, 4);
   // external power
   if (bat_info.ext_power) {
     pwr_canvas.setTextColor(bat_info.is_charging ? GREEN : WHITE);
     pwr_canvas.drawString("EXTPWR", 260, 4);
   }
-  pwr_canvas.pushSprite(0, 0);
-  pwr_canvas.deleteSprite(); // not really needed
+  pwr_canvas.pushSprite(UI_POWER_X, UI_POWER_Y);
 }
 
-// date-time display 0,32 .. 360,64
+// date-time display
 void display_date_time_ui() {
-  M5Canvas pwr_canvas(&M5.Display);
-  pwr_canvas.setPsram(true);
-  pwr_canvas.createSprite(360, 32);
-  pwr_canvas.setFont(&fonts::FreeMonoBold12pt7b);
-  pwr_canvas.setTextDatum(top_left);
-  pwr_canvas.setTextColor(WHITE);
-  pwr_canvas.setCursor(0, 4);
+  M5Canvas dt_canvas(&M5.Display);
+  init_status_canvas(dt_canvas);
+  dt_canvas.setTextColor(WHITE);
+  dt_canvas.setCursor(0, 4);
   // read date and time in a single RTC transaction so they can't straddle a
   // midnight rollover. No SNTP sync here: this runs every second and
   // check_time() takes care of syncing.
   m5::rtc_datetime_t dt;
   if (M5.Rtc.getDateTime(&dt)) {
-    pwr_canvas.printf("%04d/%02d/%02d - %02d:%02d:%02d", dt.date.year,
-                      dt.date.month, dt.date.date, dt.time.hours,
-                      dt.time.minutes, dt.time.seconds);
+    dt_canvas.printf("%04d/%02d/%02d - %02d:%02d:%02d", dt.date.year,
+                     dt.date.month, dt.date.date, dt.time.hours,
+                     dt.time.minutes, dt.time.seconds);
   } else {
-    pwr_canvas.setTextColor(RED);
-    pwr_canvas.print("RTC read error");
+    dt_canvas.setTextColor(RED);
+    dt_canvas.print("RTC read error");
   }
-  pwr_canvas.pushSprite(0, 32);
-  pwr_canvas.deleteSprite();
+  dt_canvas.pushSprite(UI_DATETIME_X, UI_DATETIME_Y);
 }
 
-// mpd ui: 360,32 .. 720,64 and 0,64 .. 720,364
+// mpd player (status bar) and now playing info
 void display_mpd_ui(MPD_Client *mpd_cli) {
-  // mpd status
+  // mpd player
   M5Canvas mpd_canvas(&M5.Display);
-  mpd_canvas.setPsram(true);
-  mpd_canvas.createSprite(360, 32);
-  mpd_canvas.setFont(&fonts::FreeMonoBold12pt7b);
-  mpd_canvas.setTextDatum(top_left);
+  init_status_canvas(mpd_canvas);
   mpd_canvas.setCursor(0, 4);
-  auto player = mpd_cli->get_player();
-  auto playing = mpd_cli->is_playing();
-  if (playing) {
-    mpd_canvas.setTextColor(GREEN);
-  } else {
-    mpd_canvas.setTextColor(LIGHTGREY);
-  }
+  const auto &player = mpd_cli->get_player();
+  bool playing = mpd_cli->is_playing();
+  mpd_canvas.setTextColor(playing ? GREEN : LIGHTGREY);
   mpd_canvas.printf("%s@%s", player.player_name, player.player_ip);
-  mpd_canvas.pushSprite(360, 32);
-  mpd_canvas.deleteSprite();
+  mpd_canvas.pushSprite(UI_MPD_PLAYER_X, UI_MPD_PLAYER_Y);
   // now playing info
   M5Canvas pl_canvas(&M5.Display);
-  pl_canvas.setPsram(true);
-  pl_canvas.createSprite(720, 300);
-  pl_canvas.setFont(&fonts::Font4);
-  pl_canvas.setTextSize(1.2);
-  // pl_canvas.setFont(&fonts::FreeSans12pt7b);
-  pl_canvas.setTextDatum(top_left);
-  pl_canvas.setTextWrap(false, false);
-  pl_canvas.setBaseColor(BG_COLOR);
-  pl_canvas.fillScreen(BG_COLOR);
-  if (playing) {
-    pl_canvas.setTextColor(ORANGE);
-  } else {
-    pl_canvas.setTextColor(DARKGREY);
-  }
-  int32_t x = 0;
+  init_area_canvas(pl_canvas, UI_MPD_H, BG_COLOR);
+  pl_canvas.setTextColor(playing ? ORANGE : DARKGREY);
   int32_t y = 4;
-  auto sl = mpd_cli->show_mpd_status();
-  for (auto l : sl) {
-    pl_canvas.setCursor(x, y);
-    y += 34;
+  for (const auto &l : mpd_cli->show_mpd_status()) {
+    if (y + LINE_H > UI_MPD_H) {
+      break; // no room for more lines
+    }
+    pl_canvas.setCursor(0, y);
     pl_canvas.print(l);
+    y += LINE_H;
   }
-  pl_canvas.pushSprite(0, 64);
-  pl_canvas.deleteSprite();
+  pl_canvas.pushSprite(0, UI_MPD_Y);
 }
 
-// P1 dongle ui text: 0,364 .. 720,764
-// P1 dongle graph  : 0,764 .. 720,1164
-void display_dongle_ui(const P1_DATA dongle_data) {
+// P1 dongle: text, bar chart and chart labels
+void display_dongle_ui(const P1_DATA &dongle_data) {
+  // text
   M5Canvas p1_canvas(&M5.Display);
-  p1_canvas.setPsram(true);
-  p1_canvas.createSprite(720, 400);
-  p1_canvas.setFont(&fonts::Font4);
-  p1_canvas.setTextSize(1.2);
-  // pl_canvas.setFont(&fonts::FreeSans12pt7b);
-  p1_canvas.setTextDatum(top_left);
-  p1_canvas.setTextWrap(false, false);
-  p1_canvas.setBaseColor(P1_BG_COLOR);
-  p1_canvas.fillScreen(P1_BG_COLOR);
-  int32_t x = 0;
+  init_area_canvas(p1_canvas, UI_P1_TEXT_H, P1_BG_COLOR);
   int32_t y = 10;
-  p1_canvas.setCursor(x, y);
+  p1_canvas.setCursor(0, y);
   p1_canvas.setTextColor(GREEN);
   p1_canvas.print("Smart Meter data:");
-  y += 34;
-  p1_canvas.setCursor(x, y);
   p1_canvas.setTextColor(ORANGE);
-  p1_canvas.printf("kW peak: %.3f", dongle_data.highest_peak_pwr);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kW <-: %.3f", dongle_data.power_delivered);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kW ->: %.3f", dongle_data.power_returned);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("A l1: %.3f", dongle_data.current_l1);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("A l3: %.3f", dongle_data.current_l3);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kWh used T1: %.3f", dongle_data.energy_delivered_tariff1);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kWh used T2: %.3f", dongle_data.energy_delivered_tariff2);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kWh returned T1: %.3f",
-                   dongle_data.energy_returned_tariff1);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("kWh returned T2: %.3f",
-                   dongle_data.energy_returned_tariff2);
-  y += 34;
-  p1_canvas.setCursor(x, y);
-  p1_canvas.printf("m3 gas used: %.3f", dongle_data.gas_delivered);
-  p1_canvas.pushSprite(0, 364);
-  p1_canvas.deleteSprite();
+  const struct {
+    const char *label;
+    float value;
+  } lines[] = {
+      {"kW peak", dongle_data.highest_peak_pwr},
+      {"kW <-", dongle_data.power_delivered},
+      {"kW ->", dongle_data.power_returned},
+      {"A l1", dongle_data.current_l1},
+      {"A l3", dongle_data.current_l3},
+      {"kWh used T1", dongle_data.energy_delivered_tariff1},
+      {"kWh used T2", dongle_data.energy_delivered_tariff2},
+      {"kWh returned T1", dongle_data.energy_returned_tariff1},
+      {"kWh returned T2", dongle_data.energy_returned_tariff2},
+      {"m3 gas used", dongle_data.gas_delivered},
+  };
+  for (const auto &line : lines) {
+    y += LINE_H;
+    p1_canvas.setCursor(0, y);
+    p1_canvas.printf("%s: %.3f", line.label, line.value);
+  }
+  p1_canvas.pushSprite(0, UI_P1_TEXT_Y);
 
+  // bar chart: x position, colour, value and full scale of each bar
+  static constexpr float MAX_AMP = 30.0;
+  static constexpr float MAX_KW = 15.0;
+  static constexpr int32_t BAR_W = 55;
+  const struct {
+    int32_t x;
+    uint32_t color;
+    float value;
+    float max_value;
+    const char *label;
+  } bars[] = {
+      {5, LX_COLOR, dongle_data.current_l1, MAX_AMP, "L1"},
+      {75, LX_COLOR, dongle_data.current_l3, MAX_AMP, "L3"},
+      {155, KWH_COLOR, dongle_data.power_delivered, MAX_KW, "In"},
+      {225, SUN_COLOR, dongle_data.power_returned, MAX_KW, "Out"},
+      {305, PEAK_COLOR, dongle_data.highest_peak_pwr, MAX_KW, "Peak"},
+  };
   M5Canvas ch_canvas(&M5.Display);
-  ch_canvas.setPsram(true);
-  ch_canvas.createSprite(720, 400);
-  ch_canvas.setFont(&fonts::Font4);
-  ch_canvas.setTextSize(1.2);
-  // pl_canvas.setFont(&fonts::FreeSans12pt7b);
-  ch_canvas.setTextDatum(top_left);
-  ch_canvas.setTextWrap(false, false);
-  ch_canvas.setBaseColor(CH_BG_COLOR);
-  ch_canvas.fillScreen(CH_BG_COLOR);
-  // amp l1 and l3 at 5 and 75
-  float l1 = dongle_data.current_l1;
-  float l3 = dongle_data.current_l3;
-  ch_canvas.setColor(LX_COLOR);
-  float pix_per_amp = 400.0 / 30.0;
-  int32_t h_l1 = (int32_t)roundf(l1 * pix_per_amp);
-  ch_canvas.fillRect(5, 400 - h_l1, 55, h_l1);
-  int32_t h_l3 = (int32_t)roundf(l3 * pix_per_amp);
-  ch_canvas.fillRect(75, 400 - h_l3, 55, h_l3);
-  // kW in and out at 155 and 225
-  float KWh_in = dongle_data.power_delivered;
-  float KWh_out = dongle_data.power_returned;
-  ch_canvas.setColor(KWH_COLOR);
-  float pix_per_kw = 400.0 / 15;
-  int32_t h_KWH_in = (int32_t)roundf(KWh_in * pix_per_kw);
-  ch_canvas.fillRect(155, 400 - h_KWH_in, 55, h_KWH_in);
-  ch_canvas.setColor(SUN_COLOR);
-  int32_t h_KWH_out = (int32_t)roundf(KWh_out * pix_per_kw);
-  ch_canvas.fillRect(225, 400 - h_KWH_out, 55, h_KWH_out);
-  // month peak at 305
-  float peak = dongle_data.highest_peak_pwr;
-  ch_canvas.setColor(RED);
-  int32_t h_peak = (int32_t)roundf(peak * pix_per_kw);
-  ch_canvas.fillRect(305, 400 - h_peak, 55, h_peak);
-  ch_canvas.pushSprite(0, 764);
-  ch_canvas.deleteSprite();
+  init_area_canvas(ch_canvas, UI_CHART_H, CH_BG_COLOR);
+  for (const auto &bar : bars) {
+    int32_t h = bar_height(bar.value, bar.max_value);
+    ch_canvas.fillRect(bar.x, UI_CHART_H - h, BAR_W, h, bar.color);
+  }
+  ch_canvas.pushSprite(0, UI_CHART_Y);
 
+  // chart labels
   M5Canvas lbl_canvas(&M5.Display);
-  lbl_canvas.setPsram(true);
-  lbl_canvas.createSprite(720, 116);
-  lbl_canvas.setFont(&fonts::Font4);
-  lbl_canvas.setTextSize(1.2);
-  lbl_canvas.setTextDatum(top_left);
-  lbl_canvas.setTextWrap(false, false);
-  lbl_canvas.setBaseColor(BLACK);
-  lbl_canvas.fillScreen(BLACK);
+  init_area_canvas(lbl_canvas, UI_LABELS_H, BLACK);
   lbl_canvas.setTextColor(WHITE);
-  lbl_canvas.drawString("L1", 5, 5);
-  lbl_canvas.drawString("L3", 75, 5);
-  lbl_canvas.drawString("In", 155, 5);
-  lbl_canvas.drawString("Out", 225, 5);
-  lbl_canvas.drawString("Peak", 305, 5);
-  lbl_canvas.pushSprite(0, 1164);
-  lbl_canvas.deleteSprite();
+  for (const auto &bar : bars) {
+    lbl_canvas.drawString(bar.label, bar.x, 5);
+  }
+  lbl_canvas.pushSprite(0, UI_LABELS_Y);
 }
