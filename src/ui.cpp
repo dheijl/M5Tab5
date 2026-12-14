@@ -1,14 +1,10 @@
 #include "ui.h"
-#include "synctime.h"
+
+#include <algorithm>
 
 // power/charging display 0,0 .. 360,32 (wifi ui is 360,0 .. 720,32)
 void display_power_ui() {
   auto bat_info = get_power();
-  int32_t we, wf = 0;
-  if (bat_info.bat_present) {
-    wf = (60 * bat_info.bat_level) / 100;
-    we = 60 - wf;
-  }
   M5Canvas pwr_canvas(&M5.Display);
   pwr_canvas.setPsram(true);
   pwr_canvas.createSprite(360, 32);
@@ -16,10 +12,19 @@ void display_power_ui() {
   pwr_canvas.setTextDatum(top_left);
   pwr_canvas.setTextColor(WHITE);
   // battery icon
-  int bat_color = bat_info.bat_level >= 40 ? GREEN : RED;
   if (bat_info.bat_present) {
-    pwr_canvas.fillRoundRect(2, 2, wf, 26, 4, bat_color);
-    pwr_canvas.fillRoundRect(wf + 1, 2, we - 1, 26, 4, WHITE);
+    int32_t level = std::clamp<int32_t>(bat_info.bat_level, 0, 100);
+    int32_t wf = (60 * level) / 100;
+    int bat_color = level >= 40 ? GREEN : RED;
+    // white "empty" body first, then the charge level on top (square right
+    // edge so there is no notch where fill and body meet)
+    pwr_canvas.fillRoundRect(2, 2, 60, 26, 4, WHITE);
+    if (wf > 0) {
+      pwr_canvas.fillRoundRect(2, 2, wf, 26, 4, bat_color);
+      if (wf > 4 && wf < 60) {
+        pwr_canvas.fillRect(2 + wf - 4, 2, 4, 26, bat_color);
+      }
+    }
   } else {
     pwr_canvas.fillRoundRect(2, 2, 60, 26, 4, BLUE);
   }
@@ -53,17 +58,17 @@ void display_date_time_ui() {
   pwr_canvas.setTextDatum(top_left);
   pwr_canvas.setTextColor(WHITE);
   pwr_canvas.setCursor(0, 4);
-  m5::rtc_date_t d;
-  m5::rtc_time_t t;
-  bool rc = (M5.Rtc.getDate(&d) & M5.Rtc.getTime(&t));
-  if (rc) {
-    pwr_canvas.printf("%04d/%02d/%02d - %02d:%02d:%02d", d.year, d.month,
-                      d.date, t.hours, t.minutes, t.seconds);
+  // read date and time in a single RTC transaction so they can't straddle a
+  // midnight rollover. No SNTP sync here: this runs every second and
+  // check_time() takes care of syncing.
+  m5::rtc_datetime_t dt;
+  if (M5.Rtc.getDateTime(&dt)) {
+    pwr_canvas.printf("%04d/%02d/%02d - %02d:%02d:%02d", dt.date.year,
+                      dt.date.month, dt.date.date, dt.time.hours,
+                      dt.time.minutes, dt.time.seconds);
   } else {
-    sync_time();
-    bool rc = (M5.Rtc.getDate(&d) & M5.Rtc.getTime(&t));
-    pwr_canvas.printf("SNTP: %04d/%02d/%02d - %02d:%02d:%02d", d.year, d.month,
-                      d.date, t.hours, t.minutes, t.seconds);
+    pwr_canvas.setTextColor(RED);
+    pwr_canvas.print("RTC read error");
   }
   pwr_canvas.pushSprite(0, 32);
   pwr_canvas.deleteSprite();
@@ -137,13 +142,13 @@ void display_dongle_ui(const P1_DATA dongle_data) {
   y += 34;
   p1_canvas.setCursor(x, y);
   p1_canvas.setTextColor(ORANGE);
-  p1_canvas.printf("KWh peak: %.3f", dongle_data.highest_peak_pwr);
+  p1_canvas.printf("kW peak: %.3f", dongle_data.highest_peak_pwr);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh <-: %.3f", dongle_data.power_delivered);
+  p1_canvas.printf("kW <-: %.3f", dongle_data.power_delivered);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh ->: %.3f", dongle_data.power_returned);
+  p1_canvas.printf("kW ->: %.3f", dongle_data.power_returned);
   y += 34;
   p1_canvas.setCursor(x, y);
   p1_canvas.printf("A l1: %.3f", dongle_data.current_l1);
@@ -152,17 +157,17 @@ void display_dongle_ui(const P1_DATA dongle_data) {
   p1_canvas.printf("A l3: %.3f", dongle_data.current_l3);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh used T1: %.3f", dongle_data.energy_delivered_tariff1);
+  p1_canvas.printf("kWh used T1: %.3f", dongle_data.energy_delivered_tariff1);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh used T2: %.3f", dongle_data.energy_delivered_tariff2);
+  p1_canvas.printf("kWh used T2: %.3f", dongle_data.energy_delivered_tariff2);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh returned T1: %.3f",
+  p1_canvas.printf("kWh returned T1: %.3f",
                    dongle_data.energy_returned_tariff1);
   y += 34;
   p1_canvas.setCursor(x, y);
-  p1_canvas.printf("KWh returned T2: %.3f",
+  p1_canvas.printf("kWh returned T2: %.3f",
                    dongle_data.energy_returned_tariff2);
   y += 34;
   p1_canvas.setCursor(x, y);
@@ -189,7 +194,7 @@ void display_dongle_ui(const P1_DATA dongle_data) {
   ch_canvas.fillRect(5, 400 - h_l1, 55, h_l1);
   int32_t h_l3 = (int32_t)roundf(l3 * pix_per_amp);
   ch_canvas.fillRect(75, 400 - h_l3, 55, h_l3);
-  // KWh in and out at 155 and 225
+  // kW in and out at 155 and 225
   float KWh_in = dongle_data.power_delivered;
   float KWh_out = dongle_data.power_returned;
   ch_canvas.setColor(KWH_COLOR);

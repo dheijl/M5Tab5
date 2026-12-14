@@ -29,28 +29,27 @@
 #include "nvs_config.h"
 #include "synctime.h"
 
-static void notify(struct timeval *t) {
+// copy local (system) time to the RTC
+// date and time are written in a single RTC transaction: separate setDate() /
+// setTime() calls could straddle a midnight rollover and leave the RTC a day
+// off
+static void set_rtc_from_local_time() {
   struct tm dt;
   getLocalTime(&dt);
-
-  m5::rtc_date_t date_struct;
-  date_struct.weekDay = dt.tm_wday;
-  date_struct.month = dt.tm_mon + 1;
-  date_struct.date = dt.tm_mday;
-  date_struct.year = dt.tm_year + 1900;
-  M5.Rtc.setDate(&date_struct);
-  m5::rtc_time_t time_struct;
-  time_struct.hours = dt.tm_hour;
-  time_struct.minutes = dt.tm_min;
-  time_struct.seconds = dt.tm_sec;
-  M5.Rtc.setTime(&time_struct);
-  m5::rtc_date_t date;
-  m5::rtc_time_t time;
-  bool rc = (M5.Rtc.getDate(&date) & M5.Rtc.getTime(&time));
-  if (rc) {
-    log_d("Date: %04d/%02d/%02d - ", date.year, date.month, date.date);
-    log_d("Time: %02d:%02d:%02d\n", time.hours, time.minutes, time.seconds);
+  m5::rtc_date_t date(dt);
+  m5::rtc_time_t time(dt);
+  M5.Rtc.setDateTime(&date, &time);
+  m5::rtc_datetime_t rtc;
+  if (M5.Rtc.getDateTime(&rtc)) {
+    log_d("RTC: %04d/%02d/%02d - %02d:%02d:%02d", rtc.date.year, rtc.date.month,
+          rtc.date.date, rtc.time.hours, rtc.time.minutes, rtc.time.seconds);
+  } else {
+    log_d("RTC read back failed");
   }
+}
+
+static void notify(struct timeval *t) {
+  set_rtc_from_local_time();
   Serial.println("Time synchronized");
 }
 
@@ -65,7 +64,7 @@ static void initSNTP(const char *tz) {
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
   esp_sntp_setservername(0, "pool.ntp.org");
   esp_sntp_setservername(1, "0.be.pool.ntp.org");
-  esp_sntp_setservername(1, "0.europe.pool.ntp.org");
+  esp_sntp_setservername(2, "0.europe.pool.ntp.org");
   esp_sntp_init();
   setTimezone(tz);
 }
@@ -80,39 +79,36 @@ static void wait4SNTP() {
 // SNTP sync is needed at least once every day
 // the date stored in NVS prefs is compared with the RTC date
 // datetime is SNTP synced if different, and NVS updated
-void check_time() {
+// current RTC day as "yyyy-m-d" (only the date is needed, a single RTC read)
+// returns false if the RTC can't be read
+static bool read_rtc_day(String &day) {
   m5::rtc_date_t d;
-  m5::rtc_time_t t;
-  bool rc = (M5.Rtc.getDate(&d) & M5.Rtc.getTime(&t));
-  if (!rc) {
-    sync_time();
-    M5.Rtc.getDate(&d);
-    M5.Rtc.getTime(&t);
+  if (!M5.Rtc.getDate(&d)) {
+    return false;
   }
+  day = String(d.year) + "-" + String(d.month) + "-" + String(d.date);
+  return true;
+}
+
+// sync the RTC with SNTP and store the new RTC day in NVS
+static void sync_and_store_day() {
+  sync_time();
+  log_d("Time synced");
   RTC_DAY dt;
-  String rtc_day =
-      String(d.year) + "-" + String(d.month) + "-" + String(d.date);
-  if (!read_dt(dt)) {
-    sync_time();
-    M5.Rtc.getDate(&d);
-    M5.Rtc.getTime(&t);
-    rtc_day = String(d.year) + "-" + String(d.month) + "-" + String(d.date);
-    dt.day = rtc_day;
-    if (!write_dt(dt)) {
-      log_d("error writing NVS SNTP day");
-    }
-  } else {
-    if (rtc_day != dt.day) {
-      sync_time();
-      log_d("Time synced");
-      M5.Rtc.getDate(&d);
-      M5.Rtc.getTime(&t);
-      rtc_day = String(d.year) + "-" + String(d.month) + "-" + String(d.date);
-      dt.day = rtc_day;
-      if (!write_dt(dt)) {
-        log_d("error writing NVS SNTP day");
-      }
-    }
+  if (!read_rtc_day(dt.day)) {
+    log_d("RTC read failed after SNTP sync");
+    return;
+  }
+  if (!write_dt(dt)) {
+    log_d("error writing NVS SNTP day");
+  }
+}
+
+void check_time() {
+  String rtc_day;
+  RTC_DAY dt;
+  if (!read_rtc_day(rtc_day) || !read_dt(dt) || rtc_day != dt.day) {
+    sync_and_store_day();
   }
 }
 
@@ -122,23 +118,5 @@ void check_time() {
 void sync_time() {
   initSNTP("CET-1CEST,M3.5.0/02:00:00,M10.5.0/03:00:00");
   wait4SNTP();
-  struct tm dt;
-  getLocalTime(&dt);
-  m5::rtc_date_t date_struct;
-  date_struct.weekDay = dt.tm_wday;
-  date_struct.month = dt.tm_mon + 1;
-  date_struct.date = dt.tm_mday;
-  date_struct.year = dt.tm_year + 1900;
-  M5.Rtc.setDate(&date_struct);
-  m5::rtc_time_t time_struct;
-  time_struct.hours = dt.tm_hour;
-  time_struct.minutes = dt.tm_min;
-  time_struct.seconds = dt.tm_sec;
-  M5.Rtc.setTime(&time_struct);
-  m5::rtc_date_t d;
-  m5::rtc_time_t t;
-  M5.Rtc.getDate(&d);
-  M5.Rtc.getTime(&t);
-  log_d("SNTP: %04d/%02d/%02d - %02d:%02d:%02d", d.year, d.month, d.date,
-        t.hours, t.minutes, t.seconds);
+  set_rtc_from_local_time();
 }
