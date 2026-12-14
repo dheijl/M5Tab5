@@ -2,10 +2,6 @@
 #define __NVS_CONFIG__H__
 
 #include <Preferences.h>
-#include <string.h>
-#include <string>
-
-#include "utils.h"
 
 typedef struct network_cfg {
     const char* ssid;

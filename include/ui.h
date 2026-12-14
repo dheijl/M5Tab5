@@ -6,7 +6,6 @@
 #include <M5GFX.h>
 
 #include "power.h"
-#include "synctime.h"
 #include "mpdcli.h"
 #include "p1dongle.h"
 

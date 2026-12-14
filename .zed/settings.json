@@ -1,0 +1,12 @@
+{
+  "lsp": {
+    "clangd": {
+      "binary": {
+        // let clangd ask PlatformIO's RISC-V GCC (ESP32-P4) for its system include paths
+        "arguments": ["--query-driver=**/riscv32-esp-elf-*"]
+      }
+    }
+  },
+  // clangd formats with the repo's .clang-format (LLVM style)
+  "format_on_save": "on"
+}

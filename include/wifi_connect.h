@@ -14,8 +14,6 @@
 #define SDIO2_D3  GPIO_NUM_8
 #define SDIO2_RST GPIO_NUM_15
 
-#include "nvs_config.h"
-
 void connect_wifi();
 void wifi_scan();
 

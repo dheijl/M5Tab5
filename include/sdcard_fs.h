@@ -18,7 +18,7 @@
 // CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #ifndef __SDCARD__FS__H_
-#define __SDCARD__FS__H__
+#define __SDCARD__FS__H_
 
 #include <SD.h>
 #include "nvs_config.h"
