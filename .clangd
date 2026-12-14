@@ -16,3 +16,14 @@ Diagnostics:
     - drv_unknown_argument
     - drv_unsupported_opt
     - reserved-user-defined-literal
+---
+# clang >= 22 treats a line starting with `module:` as a C++20 module
+# directive (P1857), which breaks ESP-IDF's soc/regdma.h (it has a bit-field
+# named `module`). GCC still builds with gnu++2a; clangd parses as C++17.
+If:
+  PathMatch: [.*\.(cpp|cc|hpp|hh), (include|src)/.*\.h]
+CompileFlags:
+  Remove:
+    - -std=*
+  Add:
+    - -std=gnu++17
