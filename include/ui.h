@@ -11,7 +11,7 @@
 
 constexpr static uint32_t BG_COLOR = lgfx::color888(0, 51, 102);
 constexpr static uint32_t P1_BG_COLOR = lgfx::color888(92, 83, 122);
-constexpr static uint32_t CH_BG_COLOR = lgfx::color888(240, 182, 127);
+constexpr static uint32_t CH_BG_COLOR = lgfx::color888(48, 43, 66);
 constexpr static uint32_t LX_COLOR = lgfx::color888(201, 112, 38);
 constexpr static uint32_t KWH_COLOR = lgfx::color888(95, 88, 199);
 constexpr static uint32_t SUN_COLOR = lgfx::color888(138, 222, 173);
@@ -25,8 +25,7 @@ constexpr static uint32_t PEAK_COLOR = lgfx::color888(255, 0, 0);
 //   y   64 ..  284: mpd now playing: state, play/pause button, song, format
 //   y  284 ..  364: mpd progress and error
 //   y  364 ..  764: P1 dongle text
-//   y  764 .. 1164: P1 dongle bar chart
-//   y 1164 .. 1280: bar chart labels
+//   y  764 .. 1280: P1 dongle bar chart
 constexpr static int32_t UI_FULL_W = 720;
 constexpr static int32_t UI_HALF_W = 360;
 constexpr static int32_t UI_STATUS_H = 32;
@@ -51,9 +50,7 @@ constexpr static int32_t UI_MPD_BTN_Y = UI_MPD_Y + 8;
 constexpr static int32_t UI_P1_TEXT_Y = UI_MPD_Y + UI_MPD_H;
 constexpr static int32_t UI_P1_TEXT_H = 400;
 constexpr static int32_t UI_CHART_Y = UI_P1_TEXT_Y + UI_P1_TEXT_H;
-constexpr static int32_t UI_CHART_H = 400;
-constexpr static int32_t UI_LABELS_Y = UI_CHART_Y + UI_CHART_H;
-constexpr static int32_t UI_LABELS_H = 116;
+constexpr static int32_t UI_CHART_H = 516;
 
 void display_power_ui();
 void display_date_time_ui();

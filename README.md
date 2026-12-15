@@ -20,8 +20,8 @@ on when it is shaken.
 | 32 - 64     | date and time / MPD player name@ip with a state dot             |
 | 64 - 284    | MPD now playing: state, play/pause button, station or album, title, artist, audio format |
 | 284 - 364   | MPD progress bar or elapsed time, queue info, MPD errors        |
-| 364 - 764   | P1 meter values (power, currents, tariff counters, gas)         |
-| 764 - 1280  | bar chart: current L1/L3, power in/out, peak power              |
+| 364 - 764   | P1 smart meter: live power tiles, phase currents, meter readings |
+| 764 - 1280  | P1 bar chart: phase currents (A) and power (kW)                 |
 
 ### MPD player states
 
@@ -50,6 +50,36 @@ common radio format `Artist - Title` are split into title and artist.
 
 While the screen is on, MPD is queried every 5 seconds; in between the elapsed
 time ticks locally. An unreachable player is only retried on a tap.
+
+## P1 smart meter
+
+Smart meter data comes from a P1 dongle (an NRG Dongle Pro) on the meter's
+P1 port, read over HTTP as JSON from
+`http://nrg-dongle-pro.local/api/v2/sm/fields` (see `src/p1dongle.cpp`). The dongle is found by its mDNS name, so it must be on
+the same network as the Tab5.
+
+The meter is read when the Tab5 starts and on every tap that wakes up or
+refreshes the screen (not on the play/pause button). If a read fails, the
+previous values stay on screen.
+
+Values shown (JSON field names between brackets):
+
+| section          | values                                                        |
+|------------------|---------------------------------------------------------------|
+| live power tiles | Import (`power_delivered`), Export (`power_returned`) and Peak (`highest_peak_pwr`) in kW; a tile at 0 is dimmed |
+| phase currents   | L1 (`current_l1`) and L3 (`current_l3`) in A                  |
+| meter readings   | imported (`energy_delivered_tariff1/2`) and exported (`energy_returned_tariff1/2`) kWh per tariff and in total, gas (`gas_delivered`) in m³ |
+
+The bar chart below shows the phase currents on a 0 - 30 A scale (left axis)
+and import, export and peak power on a 0 - 15 kW scale (right axis), with the
+value above each bar. Bars are clamped at full scale; change `MAX_AMP` and
+`MAX_KW` in `display_p1_chart()` (`src/ui.cpp`) to suit your connection. The
+bar colours match the stripes on the power tiles.
+
+Only the L1 and L3 currents are read: on a 3 x 230 V connection without
+neutral the meter has no L2 reading, as L1 and L3 together carry the total.
+For a 3 x 400 V connection with neutral, add `current_l2` to `P1_DATA`
+(`include/p1dongle.h`), `p1_request()` and the display.
 
 ## Configuration
 

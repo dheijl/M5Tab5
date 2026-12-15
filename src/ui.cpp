@@ -29,17 +29,6 @@ static void init_status_canvas(M5Canvas &canvas) {
               BLACK);
 }
 
-// big text / chart canvases
-static void init_area_canvas(M5Canvas &canvas, int32_t h, uint32_t bg_color) {
-  init_canvas(canvas, UI_FULL_W, h, &fonts::Font4, 1.2, bg_color);
-}
-
-// bar height in pixels for value on a 0..max_value scale, clamped to the chart
-static int32_t bar_height(float value, float max_value) {
-  int32_t h = (int32_t)roundf(value * UI_CHART_H / max_value);
-  return std::clamp<int32_t>(h, 0, UI_CHART_H);
-}
-
 // power/charging display (wifi ui is to the right of it)
 void display_power_ui() {
   auto bat_info = get_power();
@@ -656,6 +645,95 @@ static void draw_p1_tile(M5Canvas &c, int32_t x, int32_t y, int32_t w,
                   kw > 0.0005f ? P1_VALUE_COLOR : P1_ZERO_COLOR);
 }
 
+// P1 bar chart: phase currents (A, left axis) and power (kW, right axis) on
+// shared gridlines
+static void display_p1_chart(const P1_DATA &d) {
+  static constexpr float MAX_AMP = 30.0;
+  static constexpr float MAX_KW = 15.0;
+  static constexpr int GRID_DIVS = 3; // 0/10/20/30 A, 0/5/10/15 kW
+  static constexpr int32_t PLOT_L = 52, PLOT_R = UI_FULL_W - 52;
+  static constexpr int32_t PLOT_T = 100, PLOT_B = 440;
+  static constexpr int32_t PLOT_H = PLOT_B - PLOT_T;
+  static constexpr int32_t GROUP_GAP = 40;
+  static constexpr int32_t SLOT_W = (PLOT_R - PLOT_L - GROUP_GAP) / 5;
+  static constexpr int32_t BAR_W = 76;
+  static constexpr uint32_t GRID_COLOR = lgfx::color888(78, 70, 102);
+
+  // left edge of slot i (slots 0-1: currents, 2-4: power)
+  auto slot_x = [](int i) {
+    return PLOT_L + i * SLOT_W + (i >= 2 ? GROUP_GAP : 0);
+  };
+  const struct {
+    uint32_t color;
+    float value;
+    float max_value;
+    int decimals;
+    const char *label;
+  } bars[] = {
+      {LX_COLOR, d.current_l1, MAX_AMP, 1, "L1"},
+      {LX_COLOR, d.current_l3, MAX_AMP, 1, "L3"},
+      {KWH_COLOR, d.power_delivered, MAX_KW, 2, "Import"},
+      {SUN_COLOR, d.power_returned, MAX_KW, 2, "Export"},
+      {PEAK_COLOR, d.highest_peak_pwr, MAX_KW, 2, "Peak"},
+  };
+
+  static M5Canvas ch_canvas(&M5.Display);
+  init_canvas(ch_canvas, UI_FULL_W, UI_CHART_H, mpd_font_s(), 1.0,
+              CH_BG_COLOR);
+  M5Canvas &c = ch_canvas;
+
+  // group titles
+  c.setTextDatum(top_center);
+  c.setTextColor(P1_DIM_COLOR);
+  c.drawString("Current (A)", (slot_x(0) + slot_x(2) - GROUP_GAP) / 2, 8);
+  c.drawString("Power (kW)", (slot_x(2) + PLOT_R) / 2, 8);
+
+  // gridlines with the A scale on the left and the kW scale on the right
+  for (int i = 0; i <= GRID_DIVS; i++) {
+    const int32_t y = PLOT_B - i * PLOT_H / GRID_DIVS;
+    c.drawFastHLine(PLOT_L, y, PLOT_R - PLOT_L,
+                    i == 0 ? P1_RULE_COLOR : GRID_COLOR);
+    c.setTextColor(P1_ZERO_COLOR);
+    c.setTextDatum(middle_right);
+    c.drawString(std::to_string((int)(i * MAX_AMP / GRID_DIVS)).c_str(),
+                 PLOT_L - 10, y);
+    c.setTextDatum(middle_left);
+    c.drawString(std::to_string((int)(i * MAX_KW / GRID_DIVS)).c_str(),
+                 PLOT_R + 10, y);
+  }
+  // group separator
+  const int32_t sep_x = slot_x(2) - GROUP_GAP / 2;
+  c.drawFastVLine(sep_x, PLOT_T - 20, PLOT_H + 20, P1_RULE_COLOR);
+
+  for (int i = 0; i < 5; i++) {
+    const auto &bar = bars[i];
+    const int32_t x = slot_x(i) + (SLOT_W - BAR_W) / 2;
+    const int32_t cx = x + BAR_W / 2;
+    const int32_t h = std::clamp<int32_t>(
+        (int32_t)roundf(bar.value * PLOT_H / bar.max_value), 0, PLOT_H);
+    const int32_t top = PLOT_B - h;
+    if (h > 0) {
+      // rounded top, square bottom on the baseline
+      const int32_t r = std::min<int32_t>(8, h / 2);
+      c.fillRoundRect(x, top, BAR_W, h, r, bar.color);
+      c.fillRect(x, top + r, BAR_W, h - r, bar.color);
+    }
+    // value above the bar (bold), dimmed when 0
+    set_font(c, mpd_font_m());
+    c.setTextDatum(bottom_center);
+    c.setTextColor(h > 0 ? P1_VALUE_COLOR : P1_ZERO_COLOR);
+    const std::string v = fmt_num(bar.value, bar.decimals);
+    c.drawString(v.c_str(), cx, top - 6);
+    c.drawString(v.c_str(), cx + 1, top - 6);
+    // bar name below the baseline
+    c.setTextDatum(top_center);
+    c.setTextColor(P1_DIM_COLOR);
+    c.drawString(bar.label, cx, PLOT_B + 12);
+    set_font(c, mpd_font_s());
+  }
+  c.pushSprite(0, UI_CHART_Y);
+}
+
 // P1 dongle: text, bar chart and chart labels
 void display_dongle_ui(const P1_DATA &dongle_data) {
   // text
@@ -744,48 +822,5 @@ void display_dongle_ui(const P1_DATA &dongle_data) {
 
   p1_canvas.pushSprite(0, UI_P1_TEXT_Y);
 
-  // bar chart: x position, colour, value and full scale of each bar
-  static constexpr float MAX_AMP = 30.0;
-  static constexpr float MAX_KW = 15.0;
-  static constexpr int32_t BAR_W = 55;
-  const struct {
-    int32_t x;
-    uint32_t color;
-    float value;
-    float max_value;
-    const char *label;
-  } bars[] = {
-      {5, LX_COLOR, dongle_data.current_l1, MAX_AMP, "L1"},
-      {75, LX_COLOR, dongle_data.current_l3, MAX_AMP, "L3"},
-      {155, KWH_COLOR, dongle_data.power_delivered, MAX_KW, "In"},
-      {225, SUN_COLOR, dongle_data.power_returned, MAX_KW, "Out"},
-      {305, PEAK_COLOR, dongle_data.highest_peak_pwr, MAX_KW, "Peak"},
-  };
-  static M5Canvas ch_canvas(&M5.Display);
-  init_area_canvas(ch_canvas, UI_CHART_H, CH_BG_COLOR);
-  // values above the bars: unscaled Font4 so e.g. "12.3" fits the 70 px bar
-  // pitch; clamped so a full-height bar still shows its value (over the bar)
-  ch_canvas.setTextSize(1.0);
-  ch_canvas.setTextDatum(bottom_center);
-  ch_canvas.setTextColor(BLACK);
-  const int32_t value_min_y = ch_canvas.fontHeight() + 2;
-  for (const auto &bar : bars) {
-    int32_t h = bar_height(bar.value, bar.max_value);
-    int32_t top = UI_CHART_H - h;
-    ch_canvas.fillRect(bar.x, top, BAR_W, h, bar.color);
-    char value[16];
-    snprintf(value, sizeof(value), "%.1f", bar.value);
-    ch_canvas.drawString(value, bar.x + BAR_W / 2,
-                         std::max(top - 4, value_min_y));
-  }
-  ch_canvas.pushSprite(0, UI_CHART_Y);
-
-  // chart labels
-  static M5Canvas lbl_canvas(&M5.Display);
-  init_area_canvas(lbl_canvas, UI_LABELS_H, BLACK);
-  lbl_canvas.setTextColor(WHITE);
-  for (const auto &bar : bars) {
-    lbl_canvas.drawString(bar.label, bar.x, 5);
-  }
-  lbl_canvas.pushSprite(0, UI_LABELS_Y);
+  display_p1_chart(dongle_data);
 }
