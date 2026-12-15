@@ -2,9 +2,6 @@
 
 #include <algorithm>
 
-// common text line spacing for the Font4 x 1.2 areas
-static constexpr int32_t LINE_H = 34;
-
 // prepare a canvas for drawing: the PSRAM sprite is allocated on first use and
 // kept (the canvases are function-local statics) to avoid allocating and
 // freeing ~1.7 MB of PSRAM on every refresh. Text settings and background are
@@ -610,36 +607,141 @@ void display_mpd_ui(const MPD_PLAYER &player, const MpdState &st,
   display_mpd_progress_ui(st, elapsed);
 }
 
+// ---------------------------------------------------------------------------
+// P1 dongle
+// ---------------------------------------------------------------------------
+
+static constexpr uint32_t P1_TILE_COLOR = lgfx::color888(112, 103, 145);
+static constexpr uint32_t P1_DIM_COLOR = lgfx::color888(210, 204, 230);
+static constexpr uint32_t P1_ZERO_COLOR = lgfx::color888(160, 152, 190);
+static constexpr uint32_t P1_RULE_COLOR = lgfx::color888(135, 125, 170);
+static constexpr uint32_t P1_VALUE_COLOR = lgfx::color888(255, 255, 255);
+
+static std::string fmt_num(float value, int decimals) {
+  char buf[24];
+  snprintf(buf, sizeof(buf), "%.*f", decimals, value);
+  return buf;
+}
+
+// value (large, bold) followed by its unit (small), on baseline y; returns the
+// x after the unit
+static int32_t draw_value_unit(M5Canvas &c, const std::string &value,
+                               const char *unit, int32_t x, int32_t y,
+                               uint32_t value_color) {
+  c.setTextDatum(baseline_left);
+  set_font(c, mpd_font_l());
+  c.setTextColor(value_color);
+  c.drawString(value.c_str(), x, y);
+  c.drawString(value.c_str(), x + 1, y);
+  x += c.textWidth(value.c_str()) + 8;
+  set_font(c, mpd_font_s());
+  c.setTextColor(P1_DIM_COLOR);
+  c.drawString(unit, x, y);
+  return x + c.textWidth(unit);
+}
+
+// live power tile: accent stripe in the colour of its chart bar, label, value
+static void draw_p1_tile(M5Canvas &c, int32_t x, int32_t y, int32_t w,
+                         int32_t h, uint32_t accent, const char *label,
+                         float kw) {
+  c.fillRoundRect(x, y, w, h, 12, P1_TILE_COLOR);
+  c.fillRoundRect(x, y, 10, h, 5, accent);
+  c.fillRect(x + 5, y, 5, h, accent); // square inner edge
+  c.setTextDatum(top_left);
+  set_font(c, mpd_font_s());
+  c.setTextColor(P1_DIM_COLOR);
+  c.drawString(label, x + 22, y + 10);
+  // dim when idle (import is 0 while exporting and vice versa)
+  draw_value_unit(c, fmt_num(kw, 3), "kW", x + 22, y + h - 18,
+                  kw > 0.0005f ? P1_VALUE_COLOR : P1_ZERO_COLOR);
+}
+
 // P1 dongle: text, bar chart and chart labels
 void display_dongle_ui(const P1_DATA &dongle_data) {
   // text
   static M5Canvas p1_canvas(&M5.Display);
-  init_area_canvas(p1_canvas, UI_P1_TEXT_H, P1_BG_COLOR);
-  int32_t y = 10;
-  p1_canvas.setCursor(0, y);
-  p1_canvas.setTextColor(GREEN);
-  p1_canvas.print("Smart Meter data:");
-  p1_canvas.setTextColor(ORANGE);
+  init_canvas(p1_canvas, UI_FULL_W, UI_P1_TEXT_H, mpd_font_s(), 1.0,
+              P1_BG_COLOR);
+  M5Canvas &c = p1_canvas;
+  constexpr int32_t X0 = 8, X1 = UI_FULL_W - 8;
+
+  // title
+  c.setTextColor(P1_DIM_COLOR);
+  c.drawString("Smart meter", X0, 6);
+
+  // live power tiles
+  constexpr int32_t TILE_Y = 46, TILE_H = 112, GAP = 12;
+  constexpr int32_t TILE_W = (X1 - X0 - 2 * GAP) / 3;
+  draw_p1_tile(c, X0, TILE_Y, TILE_W, TILE_H, KWH_COLOR, "Import",
+               dongle_data.power_delivered);
+  draw_p1_tile(c, X0 + TILE_W + GAP, TILE_Y, TILE_W, TILE_H, SUN_COLOR,
+               "Export", dongle_data.power_returned);
+  draw_p1_tile(c, X0 + 2 * (TILE_W + GAP), TILE_Y, TILE_W, TILE_H, PEAK_COLOR,
+               "Peak", dongle_data.highest_peak_pwr);
+
+  // phase currents
+  constexpr int32_t PHASE_Y = 208; // baseline
+  int32_t x = X0;
   const struct {
     const char *label;
-    float value;
-  } lines[] = {
-      {"kW peak", dongle_data.highest_peak_pwr},
-      {"kW <-", dongle_data.power_delivered},
-      {"kW ->", dongle_data.power_returned},
-      {"A l1", dongle_data.current_l1},
-      {"A l3", dongle_data.current_l3},
-      {"kWh used T1", dongle_data.energy_delivered_tariff1},
-      {"kWh used T2", dongle_data.energy_delivered_tariff2},
-      {"kWh returned T1", dongle_data.energy_returned_tariff1},
-      {"kWh returned T2", dongle_data.energy_returned_tariff2},
-      {"m3 gas used", dongle_data.gas_delivered},
-  };
-  for (const auto &line : lines) {
-    y += LINE_H;
-    p1_canvas.setCursor(0, y);
-    p1_canvas.printf("%s: %.3f", line.label, line.value);
+    float amps;
+  } phases[] = {{"L1", dongle_data.current_l1}, {"L3", dongle_data.current_l3}};
+  for (const auto &ph : phases) {
+    c.fillRoundRect(x, PHASE_Y - 26, 24, 24, 4, LX_COLOR);
+    c.setTextDatum(baseline_left);
+    set_font(c, mpd_font_m());
+    c.setTextColor(P1_DIM_COLOR);
+    c.drawString(ph.label, x + 34, PHASE_Y);
+    x += 34 + c.textWidth(ph.label) + 14;
+    x = draw_value_unit(c, fmt_num(ph.amps, 1), "A", x, PHASE_Y, P1_VALUE_COLOR) + 48;
   }
+
+  // meter readings
+  c.drawFastHLine(X0, 226, X1 - X0, P1_RULE_COLOR);
+  constexpr int32_t COL_T1 = 380, COL_T2 = 546, COL_TOT = X1; // right edges
+  constexpr int32_t HEAD_Y = 236, ROW_H = 40;
+  c.setTextDatum(top_right);
+  set_font(c, mpd_font_s());
+  c.setTextColor(P1_DIM_COLOR);
+  c.drawString("T1", COL_T1, HEAD_Y);
+  c.drawString("T2", COL_T2, HEAD_Y);
+  c.drawString("Total", COL_TOT, HEAD_Y);
+
+  const struct {
+    const char *label;
+    const char *unit;
+    float t1, t2;
+  } meters[] = {
+      {"Import", "kWh", dongle_data.energy_delivered_tariff1,
+       dongle_data.energy_delivered_tariff2},
+      {"Export", "kWh", dongle_data.energy_returned_tariff1,
+       dongle_data.energy_returned_tariff2},
+  };
+  int32_t y = HEAD_Y + 36;
+  auto row_label = [&](const char *label, const char *unit) {
+    c.setTextDatum(top_left);
+    set_font(c, mpd_font_m());
+    c.setTextColor(P1_DIM_COLOR);
+    c.drawString(label, X0, y);
+    const int32_t w = c.textWidth(label);
+    set_font(c, mpd_font_s());
+    c.drawString(unit, X0 + w + 10, y + 4);
+    set_font(c, mpd_font_m());
+    c.setTextDatum(top_right);
+    c.setTextColor(WHITE);
+  };
+  for (const auto &m : meters) {
+    row_label(m.label, m.unit);
+    c.drawString(fmt_num(m.t1, 1).c_str(), COL_T1, y);
+    c.drawString(fmt_num(m.t2, 1).c_str(), COL_T2, y);
+    c.drawString(fmt_num(m.t1 + m.t2, 1).c_str(), COL_TOT, y);
+    c.drawString(fmt_num(m.t1 + m.t2, 1).c_str(), COL_TOT + 1, y); // bold
+    y += ROW_H;
+  }
+  row_label("Gas", "m³");
+  c.drawString(fmt_num(dongle_data.gas_delivered, 3).c_str(), COL_TOT, y);
+  c.drawString(fmt_num(dongle_data.gas_delivered, 3).c_str(), COL_TOT + 1, y);
+
   p1_canvas.pushSprite(0, UI_P1_TEXT_Y);
 
   // bar chart: x position, colour, value and full scale of each bar
