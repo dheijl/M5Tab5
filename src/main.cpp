@@ -8,6 +8,7 @@
 #include "mpdcli.h"
 #include "power.h"
 #include "sdcard_fs.h"
+#include "shakesleep.h"
 #include "synctime.h"
 #include "ui.h"
 #include "wifi_connect.h"
@@ -30,6 +31,19 @@ typedef struct task_timers {
 
 const uint32_t DISPLAY_TIME_SECS = 20; // seconds display stays on after touch
 
+// CPU clock while the display is off (0 = don't change).
+// Measuring: tap the screen, the battery current shown right after wake was
+// measured before the clock is raised again, i.e. the idle current at this
+// clock. Compare with 0 to see what it saves.
+// Lower limit: the MIPI-DSI controller keeps streaming the framebuffer from
+// PSRAM even with the panel asleep, and its memory bus clock follows the CPU
+// clock. 40 MHz -> "lcd.dsi: can't fetch data from external memory fast
+// enough, underrun" and a garbled screen. Supported: 360, 180, 90, 40, ...
+const uint32_t IDLE_CPU_MHZ = 90;
+static uint32_t full_cpu_mhz = 0; // clock at boot, restored on wake
+
+static void set_cpu_mhz(uint32_t mhz);
+
 static TASK_TIMERS UpdateTimers(bool sleeping);
 static bool CheckTouch();
 static bool UpdateStatus(const TASK_TIMERS &tasktimers);
@@ -45,6 +59,9 @@ void setup() {
                SDIO2_RST);
 
   Serial.begin(115200);
+  full_cpu_mhz = getCpuFrequencyMhz();
+  Serial.printf("CPU %lu MHz, supported: %s\n", full_cpu_mhz,
+                getSupportedCpuFrequencyMhz());
   // display
   M5.Display.setRotation(0);
   M5.Display.setTextDatum(top_left);
@@ -145,10 +162,10 @@ static void CheckPowerOff() {
   }
   WiFi.setSleep(false);
   MPD_Client mpd(mpd_pl);
-  // not playing and not on external power
+  // not playing and not on external power: power off, shake to wake
   if (!mpd.is_playing() && !bi.ext_power) {
     WiFi.disconnect();
-    M5.Power.powerOff();
+    shakeSleep();
   } else {
     WiFi.setSleep(true);
   }
@@ -168,8 +185,10 @@ static bool CheckTouch() {
 
 /// @brief show MPD and P1-Dongle data
 static void ShowData() {
-  // update power display (values without wifi and display)
+  // update power display (values without wifi and display, and still at the
+  // idle CPU clock when waking up)
   display_power_ui();
+  set_cpu_mhz(full_cpu_mhz);
   // prepare WiFi and display
   WiFi.setSleep(false);
   M5.Display.powerSaveOff();
@@ -204,6 +223,9 @@ static bool UpdateStatus(const TASK_TIMERS &tasktimers) {
     M5.Display.powerSaveOn();
     WiFi.setSleep(true);
     log_ram();
+    if (IDLE_CPU_MHZ != 0) {
+      set_cpu_mhz(IDLE_CPU_MHZ);
+    }
     return true;
   }
   return false;
@@ -247,6 +269,16 @@ static TASK_TIMERS UpdateTimers(bool sleeping) {
     last_day = now.date.date;
   }
   return tasktimers;
+}
+
+/// @brief change the CPU clock, log the result
+static void set_cpu_mhz(uint32_t mhz) {
+  if (mhz == 0 || getCpuFrequencyMhz() == mhz) {
+    return;
+  }
+  bool ok = setCpuFrequencyMhz(mhz);
+  Serial.printf("set CPU %lu MHz: %s, now %lu MHz\n", mhz, ok ? "ok" : "FAILED",
+                getCpuFrequencyMhz());
 }
 
 /// @brief show relevant RAM/PSRAM size
