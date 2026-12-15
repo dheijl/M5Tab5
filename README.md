@@ -12,32 +12,34 @@ The screen turns on when touched, stays on for 20 seconds and then goes dark.
 On battery, the Tab5 powers itself off when the player is idle and comes back
 on when it is shaken.
 
+![screenshot](docs/20261215_160646.jpg)
+
 ## Screen layout
 
-| y (px)      | content                                                         |
-|-------------|-----------------------------------------------------------------|
-| 0 - 32      | battery level, current, external power / WiFi SSID and IP       |
-| 32 - 64     | date and time / MPD player name@ip with a state dot             |
-| 64 - 284    | MPD now playing: state, play/pause button, station or album, title, artist, audio format |
-| 284 - 364   | MPD progress bar or elapsed time, queue info, MPD errors        |
-| 364 - 764   | P1 smart meter: live power tiles, phase currents, meter readings |
-| 764 - 1280  | P1 bar chart: phase currents (A) and power (kW)                 |
+| y (px)     | content                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| 0 - 32     | battery level, current, external power / WiFi SSID and IP                                |
+| 32 - 64    | date and time / MPD player name@ip with a state dot                                      |
+| 64 - 284   | MPD now playing: state, play/pause button, station or album, title, artist, audio format |
+| 284 - 364  | MPD progress bar or elapsed time, queue info, MPD errors                                 |
+| 364 - 764  | P1 smart meter: live power tiles, phase currents, meter readings                         |
+| 764 - 1280 | P1 bar chart: phase currents (A) and power (kW)                                          |
 
 ### MPD player states
 
-| state       | shown as                                                         |
-|-------------|------------------------------------------------------------------|
+| state       | shown as                                                                 |
+| ----------- | ------------------------------------------------------------------------ |
 | playing     | green ▶, title in orange, progress bar (files) or elapsed time (streams) |
-| paused      | yellow ❚❚, greyed text, progress bar                             |
-| stopped     | grey ■, the current or queued song greyed out, queue length      |
-| unreachable | red ✕ with the player's name and ip:port (TCP connect failed)    |
-| no response | red clock (connected, but no complete MPD reply)                 |
+| paused      | yellow ❚❚, greyed text, progress bar                                     |
+| stopped     | grey ■, the current or queued song greyed out, queue length              |
+| unreachable | red ✕ with the player's name and ip:port (TCP connect failed)            |
+| no response | red clock (connected, but no complete MPD reply)                         |
 
 The play/pause button (top right) acts on a tap while the screen is on.
 A tap on a dark screen only wakes it up.
 
 | playing file | playing stream | paused | stopped |
-|--------------|----------------|--------|---------|
+| ------------ | -------------- | ------ | ------- |
 | pause        | stop           | resume | play    |
 
 Streams are stopped rather than paused: resuming a paused stream would play
@@ -64,10 +66,10 @@ previous values stay on screen.
 
 Values shown (JSON field names between brackets):
 
-| section          | values                                                        |
-|------------------|---------------------------------------------------------------|
-| live power tiles | Import (`power_delivered`), Export (`power_returned`) and Peak (`highest_peak_pwr`) in kW; a tile at 0 is dimmed |
-| phase currents   | L1 (`current_l1`) and L3 (`current_l3`) in A                  |
+| section          | values                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| live power tiles | Import (`power_delivered`), Export (`power_returned`) and Peak (`highest_peak_pwr`) in kW; a tile at 0 is dimmed                            |
+| phase currents   | L1 (`current_l1`) and L3 (`current_l3`) in A                                                                                                |
 | meter readings   | imported (`energy_delivered_tariff1/2`) and exported (`energy_returned_tariff1/2`) kWh per tariff and in total, gas (`gas_delivered`) in m³ |
 
 The bar chart below shows the phase currents on a 0 - 30 A scale (left axis)
