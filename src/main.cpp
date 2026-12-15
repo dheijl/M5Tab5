@@ -60,7 +60,7 @@ void setup() {
 
   Serial.begin(115200);
   full_cpu_mhz = getCpuFrequencyMhz();
-  Serial.printf("CPU %lu MHz, supported: %s\n", full_cpu_mhz,
+  Serial.printf("CPU %" PRIu32 " MHz, supported: %s\n", full_cpu_mhz,
                 getSupportedCpuFrequencyMhz());
   // display
   M5.Display.setRotation(0);
@@ -277,7 +277,7 @@ static void set_cpu_mhz(uint32_t mhz) {
     return;
   }
   bool ok = setCpuFrequencyMhz(mhz);
-  Serial.printf("set CPU %lu MHz: %s, now %lu MHz\n", mhz, ok ? "ok" : "FAILED",
+  Serial.printf("set CPU %" PRIu32 " MHz: %s, now %" PRIu32 " MHz\n", mhz, ok ? "ok" : "FAILED",
                 getCpuFrequencyMhz());
 }
 
