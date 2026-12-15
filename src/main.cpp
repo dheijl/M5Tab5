@@ -19,6 +19,8 @@ static SD_Config sd_card;
 static m5::rtc_datetime_t now;
 
 static MPD_PLAYER mpd_pl;
+static MpdState mpd_state;     // last queried player state
+static uint32_t mpd_fetch_ms;  // millis() of that query
 static P1_DATA dongle_data;
 
 typedef struct task_timers {
@@ -30,6 +32,8 @@ typedef struct task_timers {
 } TASK_TIMERS;
 
 const uint32_t DISPLAY_TIME_SECS = 20; // seconds display stays on after touch
+const uint32_t MPD_REFRESH_SECS = 5;   // re-query MPD while the display is on
+static uint32_t display_timer = 0;     // seconds since last touch
 
 // CPU clock while the display is off (0 = don't change).
 // Measuring: tap the screen, the battery current shown right after wake was
@@ -45,7 +49,9 @@ static uint32_t full_cpu_mhz = 0; // clock at boot, restored on wake
 static void set_cpu_mhz(uint32_t mhz);
 
 static TASK_TIMERS UpdateTimers(bool sleeping);
-static bool CheckTouch();
+static bool CheckTouch(int32_t &x, int32_t &y);
+static void RefreshMpd();
+static void TickMpd();
 static bool UpdateStatus(const TASK_TIMERS &tasktimers);
 static void CheckPowerOff();
 static void ShowData();
@@ -129,10 +135,19 @@ void loop() {
 
   // update timers
   TASK_TIMERS tasktimers = UpdateTimers(sleeping);
-  // check touchscreen
-  if (CheckTouch()) {
-    sleeping = false;
-    ShowData();
+  // check touchscreen: wake up, or when awake operate the play/pause button
+  // or refresh everything
+  int32_t tx, ty;
+  if (CheckTouch(tx, ty)) {
+    display_timer = 0;
+    if (!sleeping && mpd_button_hit(mpd_state, tx, ty)) {
+      mpd_state = mpd_toggle_play(mpd_pl);
+      mpd_fetch_ms = millis();
+      display_mpd_ui(mpd_pl, mpd_state, mpd_state.elapsed);
+    } else {
+      sleeping = false;
+      ShowData();
+    }
   }
   // if display showing: update time/power status
   if (!sleeping) {
@@ -161,9 +176,8 @@ static void CheckPowerOff() {
     M5.Power.powerOff();
   }
   WiFi.setSleep(false);
-  MPD_Client mpd(mpd_pl);
   // not playing and not on external power: power off, shake to wake
-  if (!mpd.is_playing() && !bi.ext_power) {
+  if (!mpd_fetch_state(mpd_pl).is_playing() && !bi.ext_power) {
     WiFi.disconnect();
     shakeSleep();
   } else {
@@ -172,15 +186,46 @@ static void CheckPowerOff() {
 }
 
 /// @brief check if touchscreen pressed
+/// @param x, y: touch position if pressed
 /// @returns bool
-static bool CheckTouch() {
-  bool touched = false;
+static bool CheckTouch(int32_t &x, int32_t &y) {
   M5.update();
   auto touch = M5.Touch.getDetail();
   if (touch.wasPressed()) {
-    touched = true;
+    x = touch.x;
+    y = touch.y;
+    return true;
   }
-  return touched;
+  return false;
+}
+
+/// @brief query MPD and redraw the mpd display
+static void RefreshMpd() {
+  mpd_state = mpd_fetch_state(mpd_pl);
+  mpd_fetch_ms = millis();
+  display_mpd_ui(mpd_pl, mpd_state, mpd_state.elapsed);
+}
+
+/// @brief once a second while the display is on: re-query MPD every
+/// MPD_REFRESH_SECS (or when the song should have ended), otherwise just
+/// advance the elapsed time locally. An unreachable player is only retried on
+/// a tap, to avoid blocking the loop on connect timeouts.
+static void TickMpd() {
+  if (!mpd_state.ok()) {
+    return;
+  }
+  float since_fetch = (millis() - mpd_fetch_ms) / 1000.0f;
+  float elapsed = mpd_state.elapsed;
+  if (mpd_state.is_playing()) {
+    elapsed += since_fetch;
+  }
+  bool song_ended = mpd_state.is_playing() && mpd_state.duration > 0 &&
+                    elapsed >= mpd_state.duration;
+  if (since_fetch >= MPD_REFRESH_SECS || song_ended) {
+    RefreshMpd();
+  } else if (mpd_state.is_playing()) {
+    display_mpd_progress_ui(mpd_state, elapsed);
+  }
 }
 
 /// @brief show MPD and P1-Dongle data
@@ -197,8 +242,7 @@ static void ShowData() {
     connect_wifi();
   }
   // show mpd status
-  MPD_Client mpd(mpd_pl);
-  display_mpd_ui(&mpd);
+  RefreshMpd();
   // show P1 meter dongle data
   if (p1_request(dongle_data)) {
     display_dongle_ui(dongle_data);
@@ -214,6 +258,7 @@ static bool UpdateStatus(const TASK_TIMERS &tasktimers) {
 
   if (tasktimers.sec_elapsed) {
     display_date_time_ui();
+    TickMpd();
   }
   if (tasktimers.min_elapsed) {
     display_power_ui();
@@ -239,7 +284,6 @@ static TASK_TIMERS UpdateTimers(bool sleeping) {
   static int8_t last_minute = 0;
   static int8_t last_day = 0;
   static uint32_t minutes_elapsed = 0;
-  static uint32_t display_timer = 0;
 
   TASK_TIMERS tasktimers = {false, false, false, false, false};
 

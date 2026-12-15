@@ -23,6 +23,7 @@
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
+#include <WiFi.h>
 
 #include <string.h>
 
@@ -112,6 +113,40 @@ bool SD_Config::parse_wifi_file(File wifif, NETWORK_CFG &nw_cfg) {
   return have_wifi;
 }
 
+// Resolve the player host: an IP address is used as is, a .local name is
+// looked up with mDNS, any other name with DNS (falling back to mDNS).
+static bool resolve_host(const char *hostname, IPAddress &ip) {
+  if (ip.fromString(hostname)) {
+    return true;
+  }
+  const IPAddress null_ip((uint32_t)0);
+  string name = hostname;
+  auto pos = name.find(".local");
+  if (pos == std::string::npos) {
+    if (WiFi.hostByName(hostname, ip) && ip != null_ip) {
+      log_d("DNS %s: %s", hostname, ip.toString().c_str());
+      return true;
+    }
+  }
+  if (!MDNS.begin("m5paper")) {
+    log_d("MDNS begin failure!");
+    return false;
+  }
+  ip = null_ip;
+  if (pos != std::string::npos) {
+    // ESP32 MDNS bug: .local suffix has to be stripped !
+    name.erase(pos);
+    log_d("MDNS lookup: %s", name.c_str());
+    ip = MDNS.queryHost(name.c_str());
+  }
+  if (ip == null_ip) {
+    log_d("MDNS lookup: %s", hostname);
+    ip = MDNS.queryHost(hostname);
+  }
+  log_d("MDNS IP: %s", ip == null_ip ? "not found" : ip.toString().c_str());
+  return ip != null_ip;
+}
+
 bool SD_Config::parse_player_file(File plf, MPD_PLAYER &player) {
   bool result = false;
   log_d("Parsing player:");
@@ -125,39 +160,18 @@ bool SD_Config::parse_player_file(File plf, MPD_PLAYER &player) {
       player.player_name = strdup(parts[0].c_str());
       player.player_hostname = strdup(parts[1].c_str());
       player.player_port = stoi(parts[2]);
-      // convert .local hostname to ip if needed
-      if (!MDNS.begin("m5paper")) {
-        player.player_ip = "0.0.0.0";
-        log_d("MDNS begin failure!");
-        vTaskDelay(10000);
-        result = false;
+      IPAddress ip;
+      if (resolve_host(player.player_hostname, ip)) {
+        player.player_ip = strdup(ip.toString().c_str());
+        log_d("%s %s %s %d", player.player_name, player.player_hostname,
+              player.player_ip, player.player_port);
+        result = true;
       } else {
-        auto null_ip = IPAddress((uint32_t)0);
-        string localname = string(player.player_hostname);
-        auto pos = localname.find(".local");
-        auto ip = null_ip;
-        if (pos != std::string::npos) {
-          // ESP32 MDNS bug: .local suffix has to be stripped !
-          localname.erase(pos, localname.length());
-          // for (auto& c : localname) { c = toupper(c); }
-          log_d("MDNS lookup: %s", localname.c_str());
-          ip = MDNS.queryHost(localname.c_str());
-        }
-        if (ip == null_ip) {
-          localname += ".local";
-          log_d("MDNS lookup: %s", localname.c_str());
-          ip = MDNS.queryHost(player.player_hostname);
-        }
-        if (ip != null_ip) {
-          log_d("MDNS IP: %s", ip.toString().c_str());
-          player.player_ip = strdup(ip.toString().c_str());
-        } else {
-          log_d("MDNS IP: not found");
-        }
+        // keep the player stored in NVS (if any)
+        player.player_ip = "0.0.0.0";
+        log_d("player %s: can't resolve %s", player.player_name,
+              player.player_hostname);
       }
-      log_d("%s %s %s %d", player.player_name, player.player_hostname,
-            player.player_ip, player.player_port);
-      result = true;
     } else {
       log_d("No player!");
     }

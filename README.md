@@ -1,2 +1,147 @@
-# tab5
-m5stack tab5 first steps
+# M5Tab5 MPD + P1 dashboard
+
+Firmware for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
+(ESP32-P4, 720 x 1280 portrait) that shows, at a glance:
+
+- what an [MPD](https://www.musicpd.org/) music player is playing, with a
+  play/pause button
+- live smart meter data from a P1 dongle, as text and as a bar chart
+- battery / charging state, WiFi and date/time
+
+The screen turns on when touched, stays on for 20 seconds and then goes dark.
+On battery, the Tab5 powers itself off when the player is idle and comes back
+on when it is shaken.
+
+## Screen layout
+
+| y (px)      | content                                                         |
+|-------------|-----------------------------------------------------------------|
+| 0 - 32      | battery level, current, external power / WiFi SSID and IP       |
+| 32 - 64     | date and time / MPD player name@ip with a state dot             |
+| 64 - 284    | MPD now playing: state, play/pause button, station or album, title, artist, audio format |
+| 284 - 364   | MPD progress bar or elapsed time, queue info, MPD errors        |
+| 364 - 764   | P1 meter values (power, currents, tariff counters, gas)         |
+| 764 - 1280  | bar chart: current L1/L3, power in/out, peak power              |
+
+### MPD player states
+
+| state       | shown as                                                         |
+|-------------|------------------------------------------------------------------|
+| playing     | green ▶, title in orange, progress bar (files) or elapsed time (streams) |
+| paused      | yellow ❚❚, greyed text, progress bar                             |
+| stopped     | grey ■, the current or queued song greyed out, queue length      |
+| unreachable | red ✕ with the player's name and ip:port (TCP connect failed)    |
+| no response | red clock (connected, but no complete MPD reply)                 |
+
+The play/pause button (top right) acts on a tap while the screen is on.
+A tap on a dark screen only wakes it up.
+
+| playing file | playing stream | paused | stopped |
+|--------------|----------------|--------|---------|
+| pause        | stop           | resume | play    |
+
+Streams are stopped rather than paused: resuming a paused stream would play
+stale buffered audio.
+
+For streams, the station line shows the station name (`icy-name`), or the
+stream URL when the station doesn't send a name (cut off at the front when
+too long, as the end of the URL usually holds the station name). Titles in the
+common radio format `Artist - Title` are split into title and artist.
+
+While the screen is on, MPD is queried every 5 seconds; in between the elapsed
+time ticks locally. An unreachable player is only retried on a tap.
+
+## Configuration
+
+WiFi and player settings are stored in NVS (flash). To set or change them, put
+these files in the root of a FAT formatted micro SD card and boot the Tab5
+with the card inserted; the card can be removed afterwards.
+
+`wifi.txt` (first line):
+
+    ssid|password
+
+`players.txt` (first line):
+
+    name|host|port
+
+e.g. `livingroom|volumio.local|6600`. The host can be an IP address, a
+`.local` name (resolved with mDNS) or a DNS name. If it can't be resolved,
+the player stored earlier is kept.
+
+The P1 dongle is expected at `http://nrg-dongle-pro.local/api/v2/sm/fields`
+(see `src/p1dongle.cpp`). The time zone (Belgium, CET/CEST) and NTP servers
+are set in `src/synctime.cpp`. The time is synchronized by SNTP once a day and
+kept in the RTC.
+
+## Power management
+
+- Display on for 20 s after a touch (`DISPLAY_TIME_SECS` in `src/main.cpp`).
+  While it is off, the CPU runs at 90 MHz instead of 360 MHz (`IDLE_CPU_MHZ`).
+  Lower clocks starve the MIPI-DSI display controller.
+- On battery, every 5 minutes: if MPD isn't playing (paused counts as not
+  playing), the Tab5 powers off with the BMI270 IMU armed to power it on again
+  on a shake (`src/shakesleep.cpp`, based on the M5Stack factory firmware).
+- Below 20 % battery without external power the Tab5 powers off.
+- Battery charging is enabled below 50 % and disabled above 95 %.
+- Without a battery (external power only) none of the power-off logic applies.
+
+ESP32-P4 light sleep and touch wake-up don't work with the current pioarduino
+SDK, hence the CPU clock reduction instead of sleeping.
+
+## Building
+
+[PlatformIO](https://platformio.org/) with the
+[pioarduino](https://github.com/pioarduino/platform-espressif32) platform
+(Arduino core 3.x for the ESP32-P4), pinned to a known working release in
+`platformio.ini`. M5Unified, M5GFX, ArduinoJson and StreamUtils are fetched
+automatically.
+
+    pio run                 # build
+    pio run -t upload       # build and flash
+    pio device monitor      # serial log (115200)
+
+## Fonts
+
+The MPD texts (song tags are UTF-8) use anti-aliased VLW fonts in 28, 32 and
+40 px: `fonts/mpd_sans_*.vlw`. They are compiled into the firmware with
+`board_build.embed_files` (see `platformio.ini`) and used directly from flash.
+
+They are generated by `tools/make_vlw.py` from
+[IPAex Gothic](https://moji.or.jp/ipafont/), the same design as M5GFX's
+`lgfxJapanGothicP_*` fonts (which are 1-bit, without anti-aliasing), with
+Latin-1, Latin Extended-A, Greek, Cyrillic and €. IPAex Gothic is a Japanese
+font: Greek and Cyrillic are full-width (spaced out), typographic
+punctuation is left out for the same reason, and 51 Latin Extended-A letters
+are missing. `mpd_substitute()` in `src/ui.cpp` replaces these before
+drawing: typographic quotes, dashes and ellipsis by their ASCII forms, missing
+letters by the nearest letter the font has (ğ → g, İ → I, ș → ş, ά → α, ...).
+Characters without a glyph or substitution are drawn as a gap.
+
+To regenerate them (e.g. other sizes or characters, see `--help`):
+
+    python3 -m venv /tmp/vlw-venv
+    /tmp/vlw-venv/bin/pip install freetype-py pillow
+    # ipaexg.ttf is in https://moji.or.jp/wp-content/ipafont/IPAexfont/IPAexfont00401.zip
+    /tmp/vlw-venv/bin/python tools/make_vlw.py --font ipaexg.ttf \
+        --sizes 28 32 40 --name mpd_sans --out fonts \
+        --preview /tmp/mpd_sans.png
+
+`--preview` renders sample text from the generated files, to check them
+before flashing. When changing sizes, also update `board_build.embed_files`
+and the `mpd_font_*()` functions in `src/ui.cpp`. The fonts' line heights
+determine the row positions in `display_mpd_ui()`. The script can also fill
+the gaps from a second font (`--fallback`, e.g. Noto Sans, scaled to the same
+capital height); this is not used here, to keep the fonts under a single
+license.
+
+To use the original IPAex Gothic glyphs instead of these derived fonts, return
+`&fonts::lgfxJapanGothicP_28/32/40` (built into M5GFX, Latin-1 only) from
+the `mpd_font_*()` functions in `src/ui.cpp`.
+
+## Licenses
+
+The source code is MIT licensed, see `LICENSE`.
+
+The generated fonts in `fonts/` are derived from IPAex Gothic and are licensed
+under the IPA Font License Agreement v1.0, see `fonts/licenses/`.
