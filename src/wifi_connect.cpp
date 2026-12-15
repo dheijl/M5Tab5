@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #include "wifi_connect.h"
 #include "nvs_config.h"
 #include "ui.h"

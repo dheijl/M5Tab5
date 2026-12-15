@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #ifndef __CONNECT__WIFI__H__
 #define __CONNECT__WIFI__H__
 

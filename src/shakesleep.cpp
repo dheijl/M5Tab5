@@ -1,3 +1,6 @@
+// Copyright (c) 2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 // Shake-to-wake power-off for the M5Tab5.
 //
 // Based on the factory firmware (github.com/m5stack/M5Tab5-UserDemo,

@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #include <M5GFX.h>
 #include <M5Unified.h>
 

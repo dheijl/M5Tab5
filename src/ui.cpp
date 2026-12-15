@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #include "ui.h"
 
 #include <algorithm>

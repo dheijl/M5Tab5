@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #ifndef __UTILS__H__
 #define __UTILS__H__
 

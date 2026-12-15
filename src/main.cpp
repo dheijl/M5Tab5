@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
 
 // for monitor: sudo modprobe ch341 and/or cp210x
 

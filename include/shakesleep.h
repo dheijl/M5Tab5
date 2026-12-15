@@ -1,3 +1,6 @@
+// Copyright (c) 2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #pragma once
 #include <M5Unified.h>
 

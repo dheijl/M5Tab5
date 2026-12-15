@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #ifndef __P1__DONGLE__H__
 #define __P1__DONGLE__H__
 

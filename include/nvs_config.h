@@ -1,3 +1,6 @@
+// Copyright (c) 2025-2026 @dheijl
+// SPDX-License-Identifier: MIT
+
 #ifndef __NVS_CONFIG__H__
 #define __NVS_CONFIG__H__
 
