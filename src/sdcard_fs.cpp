@@ -18,11 +18,26 @@
 #define SD_SPI_MOSI_PIN 44
 #define SD_SPI_MISO_PIN 39
 
-bool SD_Config::read_wifi(NETWORK_CFG &nw_cfg) {
-  bool result = false;
+// set when a mount failed: without a card every SD.begin() takes ~0.9 s of
+// retries, so don't try again during this boot
+static bool sd_absent = false;
+
+static bool sd_mount() {
+  if (sd_absent) {
+    return false;
+  }
   SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
   if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
     SD.end();
+    sd_absent = true;
+    return false;
+  }
+  return true;
+}
+
+bool SD_Config::read_wifi(NETWORK_CFG &nw_cfg) {
+  bool result = false;
+  if (!sd_mount()) {
     return result;
   }
   log_d("SD card present!");
@@ -36,9 +51,7 @@ bool SD_Config::read_wifi(NETWORK_CFG &nw_cfg) {
 
 bool SD_Config::read_player(MPD_PLAYER &player) {
   bool result = false;
-  SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
-  if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
-    SD.end();
+  if (!sd_mount()) {
     return result;
   }
   log_d("Loading players");
