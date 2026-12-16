@@ -49,7 +49,7 @@ bool SD_Config::read_wifi(NETWORK_CFG &nw_cfg) {
   return result;
 }
 
-bool SD_Config::read_player(MPD_PLAYER &player) {
+bool SD_Config::read_players(PLAYERS &players, const PLAYERS &known) {
   bool result = false;
   if (!sd_mount()) {
     return result;
@@ -57,36 +57,29 @@ bool SD_Config::read_player(MPD_PLAYER &player) {
   log_d("Loading players");
   File plf = SD.open("/players.txt", FILE_READ);
   if (plf) {
-    result = parse_player_file(plf, player);
+    result = parse_players_file(plf, players, known);
   } else {
     log_d("error reading players.txt");
   }
-
   SD.end();
   return result;
 }
-/*
-bool SD_Config::read_favourites(FAVOURITES& favourites)
-{
-    bool result = false;
-    if (!SD.begin(TFCARD_CS_PIN, SPI, 25000000)) {
-        SD.end();
-        return result;
-    }
-    epd_print_topline("Loading favourites");
-    File favf = SD.open("/favs.txt", FILE_READ);
-    if (favf) {
-        result = parse_favs_file(favf, favourites);
-    }
-    else {
-        epd_print_topline("error reading favs.txt");
-        vTaskDelay(1000);
-    }
 
-    SD.end();
+bool SD_Config::read_favourites(FAVOURITES &favourites) {
+  bool result = false;
+  if (!sd_mount()) {
     return result;
+  }
+  log_d("Loading favourites");
+  File favf = SD.open("/favs.txt", FILE_READ);
+  if (favf) {
+    result = parse_favs_file(favf, favourites);
+  } else {
+    log_d("error reading favs.txt");
+  }
+  SD.end();
+  return result;
 }
-*/
 
 bool SD_Config::parse_wifi_file(File wifif, NETWORK_CFG &nw_cfg) {
   bool have_wifi = false;
@@ -104,6 +97,17 @@ bool SD_Config::parse_wifi_file(File wifif, NETWORK_CFG &nw_cfg) {
     }
   } else {
     have_wifi = false;
+  }
+  // optional second line (as on the M5Paper): ntp server|POSIX TZ string
+  if (have_wifi && wifif.available()) {
+    line = wifif.readStringUntil('\n');
+    line.trim();
+    vector<string> parts = split(line.c_str(), '|');
+    if (parts.size() == 2) {
+      nw_cfg.ntp_server = strdup(parts[0].c_str());
+      nw_cfg.tz = strdup(parts[1].c_str());
+      log_d("NTP: %s, TZ: %s", nw_cfg.ntp_server, nw_cfg.tz);
+    }
   }
   wifif.close();
   return have_wifi;
@@ -124,9 +128,14 @@ static bool resolve_host(const char *hostname, IPAddress &ip) {
       return true;
     }
   }
-  if (!MDNS.begin("m5paper")) {
-    log_d("MDNS begin failure!");
-    return false;
+  // start mDNS once (resolve_host() is called for every player)
+  static bool mdns_started = false;
+  if (!mdns_started) {
+    if (!MDNS.begin("m5tab5")) {
+      log_d("MDNS begin failure!");
+      return false;
+    }
+    mdns_started = true;
   }
   ip = null_ip;
   if (pos != std::string::npos) {
@@ -143,66 +152,65 @@ static bool resolve_host(const char *hostname, IPAddress &ip) {
   return ip != null_ip;
 }
 
-bool SD_Config::parse_player_file(File plf, MPD_PLAYER &player) {
-  bool result = false;
-  log_d("Parsing player:");
-  String line = plf.readStringUntil('\n');
-  line.trim();
-  log_d("%s", line.c_str());
-  string pl = line.c_str();
-  if (pl.length() > 1) {
-    vector<string> parts = split(pl, '|');
-    if (parts.size() == 3) {
-      player.player_name = strdup(parts[0].c_str());
-      player.player_hostname = strdup(parts[1].c_str());
-      player.player_port = stoi(parts[2]);
-      IPAddress ip;
-      if (resolve_host(player.player_hostname, ip)) {
-        player.player_ip = strdup(ip.toString().c_str());
-        log_d("%s %s %s %d", player.player_name, player.player_hostname,
-              player.player_ip, player.player_port);
-        result = true;
-      } else {
-        // keep the player stored in NVS (if any)
-        player.player_ip = "0.0.0.0";
-        log_d("player %s: can't resolve %s", player.player_name,
-              player.player_hostname);
-      }
-    } else {
-      log_d("No player!");
+// one player per line: name|host|port
+bool SD_Config::parse_players_file(File plf, PLAYERS &players,
+                                   const PLAYERS &known) {
+  log_d("Parsing players:");
+  while (plf.available() && players.size() < MAX_PLAYERS) {
+    String line = plf.readStringUntil('\n');
+    line.trim();
+    log_d("%s", line.c_str());
+    vector<string> parts = split(line.c_str(), '|');
+    uint16_t port;
+    if (parts.size() != 3 || !parse_port(parts[2], port)) {
+      continue;
     }
+    auto mpd = new MPD_PLAYER();
+    mpd->player_name = strdup(parts[0].c_str());
+    mpd->player_hostname = strdup(parts[1].c_str());
+    mpd->player_port = port;
+    IPAddress ip;
+    if (resolve_host(mpd->player_hostname, ip)) {
+      mpd->player_ip = strdup(ip.toString().c_str());
+    } else {
+      // keep the address stored earlier for this player, if any; else the
+      // host name is looked up again on every connect
+      mpd->player_ip = mpd->player_hostname;
+      for (auto k : known) {
+        if (strcmp(k->player_hostname, mpd->player_hostname) == 0) {
+          mpd->player_ip = k->player_ip;
+          break;
+        }
+      }
+      log_d("player %s: can't resolve %s, using %s", mpd->player_name,
+            mpd->player_hostname, mpd->player_ip);
+    }
+    log_d("%s %s %s %d", mpd->player_name, mpd->player_hostname,
+          mpd->player_ip, mpd->player_port);
+    players.push_back(mpd);
   }
   plf.close();
-  return result;
+  if (players.empty()) {
+    log_d("No players!");
+  }
+  return !players.empty();
 }
-/*
-bool SD_Config::parse_favs_file(File favf, FAVOURITES& favourites)
-{
-    bool result = false;
-    epd_print_topline("Parsing favourites");
-    while (favf.available() && favourites.size() <= 50) { // max 50
-        String line = favf.readStringUntil('\n');
-        line.trim();
-        DPRINT(line);
-        string fav = line.c_str();
-        if (fav.length() > 1) {
-            vector<string> parts = split(fav, '|');
-            if (parts.size() == 2) {
-                FAVOURITE* f = new FAVOURITE();
-                f->fav_name = strdup(parts[0].c_str());
-                f->fav_url = strdup(parts[1].c_str());
-                favourites.push_back(f);
-            }
-        }
+
+// one favourite per line: name|url
+bool SD_Config::parse_favs_file(File favf, FAVOURITES &favourites) {
+  log_d("Parsing favourites");
+  while (favf.available() && favourites.size() < MAX_FAVS) {
+    String line = favf.readStringUntil('\n');
+    line.trim();
+    int sep = line.indexOf('|');
+    if (sep > 0 && sep + 1 < (int)line.length()) {
+      auto f = new FAVOURITE();
+      f->fav_name = strdup(line.substring(0, sep).c_str());
+      f->fav_url = strdup(line.substring(sep + 1).c_str());
+      favourites.push_back(f);
     }
-    favf.close();
-    if (favourites.size() > 0) {
-        epd_print_topline("Loaded " + String(favourites.size()) + "
-favourites"); result = true;
-    }
-    else {
-        epd_print_topline("No favourites!");
-    }
-    return result;
+  }
+  favf.close();
+  log_d("Loaded %u favourites", (unsigned)favourites.size());
+  return !favourites.empty();
 }
-*/

@@ -10,13 +10,18 @@
 class SD_Config {
 private:
     static bool parse_wifi_file(File wifif, NETWORK_CFG& ap);
-    static bool parse_player_file(File plf, MPD_PLAYER& players);
-    //static bool parse_favs_file(File favf, FAVOURITES& favourites);
+    static bool parse_players_file(File plf, PLAYERS& players,
+                                   const PLAYERS& known);
+    static bool parse_favs_file(File favf, FAVOURITES& favourites);
 
 public:
     static bool read_wifi(NETWORK_CFG& ap);
-    static bool read_player(MPD_PLAYER& player);
-    //static bool read_favourites(FAVOURITES& favourites);
+    // players.txt: the host names are resolved now (needs WiFi); a host that
+    // can't be resolved keeps the address of the same host in known (the
+    // players stored in NVS)
+    static bool read_players(PLAYERS& players, const PLAYERS& known);
+    // favs.txt
+    static bool read_favourites(FAVOURITES& favourites);
 };
 
 #endif

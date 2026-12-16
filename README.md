@@ -85,25 +85,52 @@ For a 3 x 400 V connection with neutral, add `current_l2` to `P1_DATA`
 
 ## Configuration
 
-WiFi and player settings are stored in NVS (flash). To set or change them, put
-these files in the root of a FAT formatted micro SD card and boot the Tab5
-with the card inserted; the card can be removed afterwards.
+WiFi, player and favourites settings are stored in NVS (flash). To set or
+change them, put these files in the root of a FAT formatted micro SD card and
+boot the Tab5 with the card inserted; the card can be removed afterwards. The
+layout is the same as for the M5Paper MPD client, so the same card works for
+both.
 
-`wifi.txt` (first line):
+`wifi.txt`:
 
     ssid|password
+    ntp server|time zone
 
-`players.txt` (first line):
+The second line is optional, e.g. `pool.ntp.org|CET-1CEST,M3.5.0,M10.5.0/3`.
+The time zone is a POSIX TZ string. Without the line, `pool.ntp.org` and
+Belgian time (CET/CEST) are used. Two public pool servers are always
+configured as a fall-back. The RTC keeps local time, so a new time zone takes
+effect at the next SNTP sync (at boot when the date changed, or at the daily
+sync).
+
+`players.txt` (one player per line, up to 5):
 
     name|host|port
 
 e.g. `livingroom|volumio.local|6600`. The host can be an IP address, a
 `.local` name (resolved with mDNS) or a DNS name. If it can't be resolved,
-the player stored earlier is kept.
+the address stored earlier for that host is kept.
+
+`favs.txt` (one favourite per line, up to 50):
+
+    name|url
+
+e.g. `Classics 21|https://radio.rtbf.be/c21/mp3-160/me`.
+
+## Menu
+
+The menu button (three bars, left of the play/pause button) opens the menu:
+
+- **Player**: select the active player (marked with a green dot). The choice
+  is stored in NVS.
+- **Favourites 1 - 11**, ...: pages of favourites; tapping one replaces the
+  player's queue with it and starts playing.
+- **Close**.
+
+The menu closes by itself after a minute without a tap.
 
 The P1 dongle is expected at `http://nrg-dongle-pro.local/api/v2/sm/fields`
-(see `src/p1dongle.cpp`). The time zone (Belgium, CET/CEST) and NTP servers
-are set in `src/synctime.cpp`. The time is synchronized by SNTP once a day and
+(see `src/p1dongle.cpp`). The time is synchronized by SNTP once a day and
 kept in the RTC.
 
 ## Power management

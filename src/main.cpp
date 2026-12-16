@@ -7,6 +7,7 @@
 #include <M5GFX.h>
 #include <M5Unified.h>
 
+#include "menu.h"
 #include "mpdcli.h"
 #include "power.h"
 #include "sdcard_fs.h"
@@ -20,10 +21,15 @@
 static SD_Config sd_card;
 static m5::rtc_datetime_t now;
 
-static MPD_PLAYER mpd_pl;
+static PLAYERS players;        // never empty after setup()
+static uint16_t player_index;  // the active player
+static FAVOURITES favourites;
 static MpdState mpd_state;     // last queried player state
 static uint32_t mpd_fetch_ms;  // millis() of that query
 static P1_DATA dongle_data;
+static bool have_dongle_data = false;
+
+static const MPD_PLAYER &active_player() { return *players[player_index]; }
 
 typedef struct task_timers {
   bool sec_elapsed;
@@ -57,6 +63,8 @@ static void TickMpd();
 static bool UpdateStatus(const TASK_TIMERS &tasktimers);
 static void CheckPowerOff();
 static void ShowData();
+static void LoadPlayers();
+static void RunMenu();
 static void log_ram();
 
 void setup() {
@@ -110,26 +118,12 @@ void setup() {
   // display datetime on second line, using SNTP sync once a day
   display_date_time_ui();
 
-  // initialize NVS player config from SD if SD present
-  // needs WIFI for MDNS lookup
-  MPD_PLAYER player;
-  if (SD_Config::read_player(player)) {
-    log_d("saving player to NVS: %s %s %s %d", player.player_name,
-          player.player_hostname, player.player_ip, player.player_port);
-    if (!write_player(player)) {
-      log_d("error writing NVS player!");
-    }
-  }
+  // players and favourites: from SD if present (and saved to NVS), else
+  // from NVS
+  LoadPlayers();
 
   // connect to MPD player and show status
-  if (!read_player(mpd_pl)) {
-    mpd_pl.player_name = "NVS error";
-    mpd_pl.player_hostname = "NVS error";
-    mpd_pl.player_ip = "0.0.0.0";
-    mpd_pl.player_port = 0;
-  } else {
-    ShowData();
-  }
+  ShowData();
 
   M5.Display.setCursor(0, 64);
 }
@@ -145,9 +139,12 @@ void loop() {
   if (CheckTouch(tx, ty)) {
     display_timer = 0;
     if (!sleeping && mpd_button_hit(mpd_state, tx, ty)) {
-      mpd_state = mpd_toggle_play(mpd_pl);
+      mpd_state = mpd_toggle_play(active_player());
       mpd_fetch_ms = millis();
-      display_mpd_ui(mpd_pl, mpd_state, mpd_state.elapsed);
+      display_mpd_ui(active_player(), mpd_state, mpd_state.elapsed);
+    } else if (!sleeping && menu_button_hit(tx, ty)) {
+      RunMenu();
+      display_timer = 0;
     } else {
       sleeping = false;
       ShowData();
@@ -181,7 +178,7 @@ static void CheckPowerOff() {
   }
   WiFi.setSleep(false);
   // not playing and not on external power: power off, shake to wake
-  if (!mpd_fetch_state(mpd_pl).is_playing() && !bi.ext_power) {
+  if (!mpd_fetch_state(active_player()).is_playing() && !bi.ext_power) {
     WiFi.disconnect();
     shakeSleep();
   } else {
@@ -205,9 +202,9 @@ static bool CheckTouch(int32_t &x, int32_t &y) {
 
 /// @brief query MPD and redraw the mpd display
 static void RefreshMpd() {
-  mpd_state = mpd_fetch_state(mpd_pl);
+  mpd_state = mpd_fetch_state(active_player());
   mpd_fetch_ms = millis();
-  display_mpd_ui(mpd_pl, mpd_state, mpd_state.elapsed);
+  display_mpd_ui(active_player(), mpd_state, mpd_state.elapsed);
 }
 
 /// @brief once a second while the display is on: re-query MPD every
@@ -249,9 +246,79 @@ static void ShowData() {
   RefreshMpd();
   // show P1 meter dongle data
   if (p1_request(dongle_data)) {
+    have_dongle_data = true;
     display_dongle_ui(dongle_data);
   }
   WiFi.setSleep(true);
+}
+
+/// @brief load the players and favourites: from SD if present (and then saved
+/// to NVS), else from NVS. Needs WiFi for resolving the player host names.
+static void LoadPlayers() {
+  PLAYERS nvs_players;
+  read_players(nvs_players);
+  PLAYERS sd_players;
+  if (SD_Config::read_players(sd_players, nvs_players)) {
+    log_d("saving %u players to NVS", (unsigned)sd_players.size());
+    if (!write_players(sd_players)) {
+      log_d("error writing NVS players!");
+    }
+    players = sd_players;
+  } else {
+    players = nvs_players;
+  }
+  if (players.empty()) {
+    auto none = new MPD_PLAYER();
+    none->player_name = "No player";
+    none->player_hostname = "0.0.0.0";
+    none->player_ip = "0.0.0.0";
+    none->player_port = 6600;
+    players.push_back(none);
+  }
+  player_index = read_player_index();
+  if (player_index >= players.size()) {
+    player_index = 0; // the list on the SD card got shorter
+  }
+
+  if (SD_Config::read_favourites(favourites)) {
+    log_d("saving %u favourites to NVS", (unsigned)favourites.size());
+    if (!write_favourites(favourites)) {
+      log_d("error writing NVS favourites!");
+    }
+  } else {
+    read_favourites(favourites);
+  }
+}
+
+/// @brief run the menu, then show the (new) player state and the P1 data the
+/// menu covered
+static void RunMenu() {
+  // as in ShowData(): no WiFi power save while talking to MPD after a quiet
+  // period (nothing is refreshed while the menu is open), else the first
+  // connect can time out ("Unreachable")
+  WiFi.setSleep(false);
+  switch (menu_show(players, favourites, player_index, mpd_state)) {
+  case MenuResult::Played:
+    mpd_fetch_ms = millis();
+    display_mpd_ui(active_player(), mpd_state, mpd_state.elapsed);
+    break;
+  case MenuResult::PlayerChanged:
+  case MenuResult::Closed:
+    if (WiFi.status() != WL_CONNECTED) {
+      connect_wifi();
+    }
+    RefreshMpd();
+    break;
+  }
+  WiFi.setSleep(true);
+  if (have_dongle_data) {
+    display_dongle_ui(dongle_data);
+  } else {
+    M5.Display.fillRect(0, UI_P1_TEXT_Y, UI_FULL_W, UI_P1_TEXT_H + UI_CHART_H,
+                        BLACK);
+  }
+  // the status bar (power) wasn't updated while the menu was open
+  display_power_ui();
 }
 
 /// @brief the display is showing: update as necessary and enter sleep mode if

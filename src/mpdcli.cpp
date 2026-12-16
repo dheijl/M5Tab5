@@ -220,6 +220,47 @@ MpdState mpd_toggle_play(const MPD_PLAYER &player) {
   return after;
 }
 
+// MPD argument in double quotes, with " and \ escaped
+static std::string quoted(const char *arg) {
+  std::string out = "\"";
+  for (const char *p = arg; *p; p++) {
+    if (*p == '"' || *p == '\\') {
+      out += '\\';
+    }
+    out += *p;
+  }
+  return out + "\"";
+}
+
+MpdState mpd_play_favourite(const MPD_PLAYER &player, const FAVOURITE &fav) {
+  MpdState st;
+  MpdConnection con;
+  st.conn = con.connect(player.player_ip, player.player_port);
+  if (!st.ok()) {
+    return st;
+  }
+  std::string ack;
+  const std::string add = "add " + quoted(fav.fav_url) + "\n";
+  for (const char *cmd : {"clear\n", add.c_str(), "play\n"}) {
+    auto res = con.command(cmd);
+    if (res == MpdConnection::Result::Timeout) {
+      st.conn = MpdState::Conn::NoResponse;
+      return st;
+    }
+    if (res == MpdConnection::Result::Ack) {
+      ack = con.last_ack();
+      break;
+    }
+  }
+  // give MPD a moment to open the stream, so the state shows what's playing
+  vTaskDelay(pdMS_TO_TICKS(1000));
+  fill_state(con, st);
+  if (!ack.empty() && st.error.empty()) {
+    st.error = ack; // e.g. a bad URL
+  }
+  return st;
+}
+
 // ---------------------------------------------------------------------------
 // format description
 // ---------------------------------------------------------------------------

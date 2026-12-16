@@ -78,3 +78,7 @@ MpdState mpd_fetch_state(const MPD_PLAYER &player);
 //   paused         -> resume
 //   stopped        -> play
 MpdState mpd_toggle_play(const MPD_PLAYER &player);
+
+// replace the queue with the favourite's URL and play it, then return the new
+// state
+MpdState mpd_play_favourite(const MPD_PLAYER &player, const FAVOURITE &fav);

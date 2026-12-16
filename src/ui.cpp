@@ -324,6 +324,30 @@ bool mpd_button_hit(const MpdState &st, int32_t x, int32_t y) {
          y < UI_MPD_BTN_Y + UI_MPD_BTN_H + 16;
 }
 
+bool menu_button_hit(int32_t x, int32_t y) {
+  // a little slack around the button, but not into the play/pause button's
+  return x >= UI_MENU_BTN_X - 12 && x < UI_MENU_BTN_X + UI_MENU_BTN_W + 12 &&
+         y >= UI_MENU_BTN_Y - 8 && y < UI_MENU_BTN_Y + UI_MPD_BTN_H + 16;
+}
+
+// play/pause and menu button colours
+static constexpr uint32_t BTN_COLOR = lgfx::color888(40, 100, 170);
+static constexpr uint32_t BTN_EDGE_COLOR = lgfx::color888(120, 170, 230);
+
+// the menu button: three horizontal bars ("hamburger")
+static void draw_menu_button(M5Canvas &c, int32_t x, int32_t y) {
+  constexpr int32_t W = UI_MENU_BTN_W, H = UI_MPD_BTN_H;
+  c.fillRoundRect(x, y, W, H, 14, BTN_COLOR);
+  c.drawRoundRect(x, y, W, H, 14, BTN_EDGE_COLOR);
+  constexpr int32_t BAR_W = 40, BAR_H = 6, GAP = 8;
+  const int32_t bx = x + (W - BAR_W) / 2;
+  const int32_t by = y + (H - 3 * BAR_H - 2 * GAP) / 2;
+  for (int i = 0; i < 3; i++) {
+    c.fillRoundRect(bx, by + i * (BAR_H + GAP), BAR_W, BAR_H, BAR_H / 2,
+                    WHITE);
+  }
+}
+
 // header (station or album), title and artist lines for a song
 // header_is_url: the header is a stream URL (truncate it at the front)
 static void mpd_song_lines(const MpdState &st, std::string &header,
@@ -433,7 +457,8 @@ void display_mpd_ui(const MPD_PLAYER &player, const MpdState &st,
   constexpr int32_t X0 = 8, X1 = UI_FULL_W - 8;
   constexpr int32_t BTN_X = UI_MPD_BTN_X;
   constexpr int32_t BTN_Y = UI_MPD_BTN_Y - UI_MPD_Y;
-  const int32_t left_w = st.ok() ? BTN_X - 16 - X0 : X1 - X0;
+  // header line: left of the menu button
+  const int32_t left_w = UI_MENU_BTN_X - 16 - X0;
 
   // state badge and label
   constexpr int32_t ICON = 36;
@@ -444,15 +469,17 @@ void display_mpd_ui(const MPD_PLAYER &player, const MpdState &st,
   // play/pause button
   if (st.ok()) {
     pl_canvas.fillRoundRect(BTN_X, BTN_Y, UI_MPD_BTN_W, UI_MPD_BTN_H, 14,
-                            lgfx::color888(40, 100, 170));
+                            BTN_COLOR);
     pl_canvas.drawRoundRect(BTN_X, BTN_Y, UI_MPD_BTN_W, UI_MPD_BTN_H, 14,
-                            lgfx::color888(120, 170, 230));
+                            BTN_EDGE_COLOR);
     constexpr int32_t BTN_ICON = 40;
     draw_mpd_icon(pl_canvas, mpd_button_icon(st),
                   BTN_X + (UI_MPD_BTN_W - BTN_ICON) / 2,
                   BTN_Y + (UI_MPD_BTN_H - BTN_ICON) / 2, BTN_ICON, WHITE,
-                  lgfx::color888(40, 100, 170));
+                  BTN_COLOR);
   }
+  // menu button (also when the player is unreachable: to pick another one)
+  draw_menu_button(pl_canvas, UI_MENU_BTN_X, UI_MENU_BTN_Y - UI_MPD_Y);
 
   // rows: text is drawn from the top of the VLW line, which is the top of the
   // tallest glyph (stacked accents): the line heights are 38 (28 px), 45
@@ -733,4 +760,67 @@ void display_dongle_ui(const P1_DATA &dongle_data) {
   p1_canvas.pushSprite(0, UI_P1_TEXT_Y);
 
   display_p1_chart(dongle_data);
+}
+
+// ---------------------------------------------------------------------------
+// menu
+// ---------------------------------------------------------------------------
+
+static constexpr uint32_t MENU_ROW_COLOR = lgfx::color888(25, 75, 135);
+static constexpr uint32_t MENU_SEL_COLOR = lgfx::color888(90, 150, 220);
+static constexpr int32_t MENU_X0 = 16, MENU_X1 = UI_FULL_W - 16;
+
+void display_menu_ui(const std::string &title, const std::string &page,
+                     const std::vector<std::string> &items, int selected,
+                     int marked) {
+  static M5Canvas menu_canvas(&M5.Display);
+  init_canvas(menu_canvas, UI_FULL_W, UI_MENU_H, mpd_font_l(), 1.0, BG_COLOR);
+  M5Canvas &c = menu_canvas;
+
+  // title, page number, rule (the 40 px font line is 55 px high)
+  const int32_t title_y = (UI_MENU_TITLE_H - 8 - 55) / 2;
+  if (!page.empty()) {
+    set_font(c, mpd_font_m());
+    c.setTextColor(LIGHTGREY);
+    c.setTextDatum(top_right);
+    c.drawString(page.c_str(), MENU_X1, title_y + 8);
+    c.setTextDatum(top_left);
+  }
+  set_font(c, mpd_font_l());
+  c.setTextColor(WHITE);
+  draw_fitted(c, title, MENU_X0, title_y, MENU_X1 - MENU_X0 - 120, true);
+  c.fillRect(MENU_X0, UI_MENU_TITLE_H - 8, MENU_X1 - MENU_X0, 2,
+             BTN_EDGE_COLOR);
+
+  // rows: rounded buttons (the 32 px font line is 45 px high)
+  set_font(c, mpd_font_m());
+  constexpr int32_t ROW_GAP = 12;
+  constexpr int32_t TEXT_DY = (UI_MENU_ROW_H - ROW_GAP - 45) / 2;
+  const int n = std::min<int>(items.size(), UI_MENU_ROWS);
+  for (int i = 0; i < n; i++) {
+    const int32_t y = UI_MENU_TITLE_H + i * UI_MENU_ROW_H;
+    const bool sel = i == selected;
+    c.fillRoundRect(MENU_X0, y, MENU_X1 - MENU_X0, UI_MENU_ROW_H - ROW_GAP, 14,
+                    sel ? MENU_SEL_COLOR : MENU_ROW_COLOR);
+    int32_t text_w = MENU_X1 - MENU_X0 - 48;
+    if (i == marked) {
+      c.fillCircle(MENU_X1 - 36, y + (UI_MENU_ROW_H - ROW_GAP) / 2, 10, GREEN);
+      text_w -= 40;
+    }
+    c.setTextColor(WHITE);
+    draw_fitted(c, items[i], MENU_X0 + 24, y + TEXT_DY, text_w);
+  }
+  c.pushSprite(0, UI_MENU_Y);
+}
+
+int menu_row_at(int32_t y, size_t n_items) {
+  const int32_t rel = y - UI_MENU_Y - UI_MENU_TITLE_H;
+  if (rel < 0) {
+    return -1;
+  }
+  const int row = rel / UI_MENU_ROW_H;
+  if (row >= (int)n_items || row >= UI_MENU_ROWS) {
+    return -1;
+  }
+  return row;
 }

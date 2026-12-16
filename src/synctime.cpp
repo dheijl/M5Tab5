@@ -41,13 +41,39 @@ static void setTimezone(const char *tz) {
   tzset();
 }
 
-static void initSNTP(const char *tz) {
+// built-in defaults, used when wifi.txt has no "ntp server|TZ" line
+static const char *DEFAULT_NTP_SERVER = "pool.ntp.org";
+static const char *DEFAULT_TZ = "CET-1CEST,M3.5.0/02:00:00,M10.5.0/03:00:00";
+
+// NTP server and time zone from the NVS wifi config (stored from wifi.txt on
+// the SD card), read once: esp_sntp_setservername() keeps the pointer, so the
+// strings must stay valid
+static void get_time_config(const char *&server, const char *&tz) {
+  static const char *cfg_server = nullptr;
+  static const char *cfg_tz = nullptr;
+  if (cfg_server == nullptr) {
+    NETWORK_CFG cfg;
+    if (read_wifi(cfg) && cfg.ntp_server != nullptr && cfg.tz != nullptr) {
+      cfg_server = cfg.ntp_server;
+      cfg_tz = cfg.tz;
+    } else {
+      cfg_server = DEFAULT_NTP_SERVER;
+      cfg_tz = DEFAULT_TZ;
+    }
+    log_d("NTP server %s, TZ %s", cfg_server, cfg_tz);
+  }
+  server = cfg_server;
+  tz = cfg_tz;
+}
+
+static void initSNTP(const char *server, const char *tz) {
   sntp_set_sync_interval(3 * 60 * 60 * 1000UL); // 3 hours
   sntp_set_time_sync_notification_cb(notify);
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
-  esp_sntp_setservername(0, "pool.ntp.org");
-  esp_sntp_setservername(1, "0.be.pool.ntp.org");
-  esp_sntp_setservername(2, "0.europe.pool.ntp.org");
+  // the configured server first, public pools as fall-back
+  esp_sntp_setservername(0, server);
+  esp_sntp_setservername(1, "0.europe.pool.ntp.org");
+  esp_sntp_setservername(2, "1.pool.ntp.org");
   esp_sntp_init();
   setTimezone(tz);
 }
@@ -99,7 +125,9 @@ void check_time() {
 // The M5 Arduino configTzTime() does not work at all
 // But the esp32 code above does work
 void sync_time() {
-  initSNTP("CET-1CEST,M3.5.0/02:00:00,M10.5.0/03:00:00");
+  const char *server, *tz;
+  get_time_config(server, tz);
+  initSNTP(server, tz);
   wait4SNTP();
   set_rtc_from_local_time();
 }
