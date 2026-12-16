@@ -175,8 +175,11 @@ static void pop_front_cp(std::string &t) {
   t.erase(0, n);
 }
 
-// draw text at (x, y) using the current datum, cut off with "..." so it is at
-// most max_w pixels wide. bold: the fonts have no bold variant, so draw twice
+// U+2026 HORIZONTAL ELLIPSIS (the fonts have the glyph)
+static const char ELLIPSIS[] = "\xE2\x80\xA6";
+
+// draw text at (x, y) using the current datum, cut off with an ellipsis so it
+// is at most max_w pixels wide. bold: the fonts have no bold variant, so draw twice
 // 1 px apart (text background is transparent).
 static void draw_fitted(M5Canvas &c, const std::string &s, int32_t x,
                         int32_t y, int32_t max_w, bool bold = false) {
@@ -194,7 +197,7 @@ static void draw_fitted(M5Canvas &c, const std::string &s, int32_t x,
     return;
   }
   std::string t = s;
-  const char *dots = "...";
+  const char *dots = ELLIPSIS;
   const int32_t dots_w = c.textWidth(dots);
   while (!t.empty() && c.textWidth(t.c_str()) + dots_w > max_w) {
     pop_back_cp(t);
@@ -214,7 +217,7 @@ static void draw_fitted_front(M5Canvas &c, const std::string &s,
     return;
   }
   std::string t = s;
-  const char *dots = "...";
+  const char *dots = ELLIPSIS;
   const int32_t dots_w = c.textWidth(dots);
   while (!t.empty() && c.textWidth(t.c_str()) + dots_w > max_w) {
     pop_front_cp(t);
