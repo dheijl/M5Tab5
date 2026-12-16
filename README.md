@@ -4,7 +4,8 @@ Firmware for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
 (ESP32-P4, 720 x 1280 portrait) that shows, at a glance:
 
 - what an [MPD](https://www.musicpd.org/) music player is playing, with a
-  play/pause button
+  play/pause button and a [menu](#menu) to switch players or play a
+  favourite radio station
 - live smart meter data from a P1 dongle, as text and as a bar chart
 - battery / charging state, WiFi and date/time
 
@@ -12,7 +13,7 @@ The screen turns on when touched, stays on for 20 seconds and then goes dark.
 On battery, the Tab5 powers itself off when the player is idle and comes back
 on when it is shaken.
 
-![screenshot](docs/20261215_160646.jpg)
+![screenshot](docs/m5tab5.png)
 
 ## Screen layout
 
@@ -20,7 +21,7 @@ on when it is shaken.
 | ---------- | ---------------------------------------------------------------------------------------- |
 | 0 - 32     | battery level, current, external power / WiFi SSID and IP                                |
 | 32 - 64    | date and time / MPD player name@ip with a state dot                                      |
-| 64 - 284   | MPD now playing: state, play/pause button, station or album, title, artist, audio format |
+| 64 - 284   | MPD now playing: state, menu and play/pause buttons, station or album, title, artist, audio format |
 | 284 - 364  | MPD progress bar or elapsed time, queue info, MPD errors                                 |
 | 364 - 764  | P1 smart meter: live power tiles, phase currents, meter readings                         |
 | 764 - 1280 | P1 bar chart: phase currents (A) and power (kW)                                          |
@@ -119,19 +120,25 @@ e.g. `Classics 21|https://radio.rtbf.be/c21/mp3-160/me`.
 
 ## Menu
 
-The menu button (three bars, left of the play/pause button) opens the menu:
+The menu button (three bars, left of the play/pause button) opens the menu
+while the screen is on. It is also shown when the player is unreachable, so
+you can switch to another one. The menu covers everything below the status
+bars; tap a row to select it (it lights up briefly).
 
-- **Player**: select the active player (marked with a green dot). The choice
-  is stored in NVS.
-- **Favourites 1 - 11**, ...: pages of favourites; tapping one replaces the
-  player's queue with it and starts playing.
-- **Close**.
+| row                              | action                                                                                                                                              |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Player:** _name_               | opens the player list from `players.txt`. The active player has a green dot. Tapping another player makes it the active player and stores it in NVS |
+| **Favourites 1 - 11**, **12 - 22**, ... | one row per page of up to 11 favourites from `favs.txt`. Tapping a favourite clears the active player's queue, adds the URL and starts playing it |
+| **Close**                        | back to the dashboard                                                                                                                               |
 
-The menu closes by itself after a minute without a tap.
+Submenus have a **< Back** row that returns to the main menu, and the
+favourites pages show their page number (e.g. `2 / 5`) top right. An MPD error
+(e.g. a bad favourite URL) is shown in the player area afterwards.
 
-The P1 dongle is expected at `http://nrg-dongle-pro.local/api/v2/sm/fields`
-(see `src/p1dongle.cpp`). The time is synchronized by SNTP once a day and
-kept in the RTC.
+The clock keeps running while the menu is open, but nothing else is refreshed
+and the screen doesn't time out. The menu closes by itself after a minute
+without a tap. When it closes, the player state (of the new player, if it
+changed) and the P1 data are shown again.
 
 ## Power management
 
