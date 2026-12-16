@@ -7,8 +7,44 @@
 
 static NETWORK_CFG cfg;
 
+// given on GOT_IP so the connect wait loop wakes immediately
+static SemaphoreHandle_t got_ip_sem = nullptr;
+
+static void wifi_got_ip_event(arduino_event_id_t, arduino_event_info_t) {
+  xSemaphoreGive(got_ip_sem);
+}
+
+// WiFi.mode() blocks ~2.2 s while esp_hosted brings up the C6 over SDIO.
+// Run it in a background task during setup so it overlaps with display/SD
+// init; connect_wifi() waits for it to finish.
+static SemaphoreHandle_t early_start_done = nullptr;
+
+static void wifi_early_start_task(void *) {
+  WiFi.mode(WIFI_STA);
+  xSemaphoreGive(early_start_done);
+  vTaskDelete(nullptr);
+}
+
+void start_wifi_early() {
+  if (early_start_done) {
+    return;
+  }
+  early_start_done = xSemaphoreCreateBinary();
+  if (xTaskCreate(wifi_early_start_task, "wifi_early", 8192, nullptr, 1,
+                  nullptr) != pdPASS) {
+    // fall back to the normal synchronous WiFi.mode() in connect_wifi()
+    vSemaphoreDelete(early_start_done);
+    early_start_done = nullptr;
+  }
+}
+
 // wifi connection, with ui in the status bar (UI_WIFI_X, UI_WIFI_Y)
 void connect_wifi() {
+  if (early_start_done) {
+    xSemaphoreTake(early_start_done, portMAX_DELAY);
+    vSemaphoreDelete(early_start_done);
+    early_start_done = nullptr;
+  }
   M5Canvas wifi_canvas(&M5.Display);
   wifi_canvas.setPsram(true);
   wifi_canvas.createSprite(UI_HALF_W, UI_STATUS_H);
@@ -26,16 +62,30 @@ void connect_wifi() {
   } else {
     log_d("NVS wifi config: %s %s", cfg.ssid, cfg.psw);
   }
+  if (!got_ip_sem) {
+    got_ip_sem = xSemaphoreCreateBinary();
+    WiFi.onEvent(wifi_got_ip_event, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  }
   // STA MODE
-  WiFi.disconnect(false, false, 1UL);
+  // nothing to disconnect at boot; before the early start this call was a
+  // no-op there anyway (hosted link not yet up)
+  static bool first_connect = true;
+  if (!first_connect) {
+    WiFi.disconnect(false, false, 1UL);
+  }
+  first_connect = false;
   WiFi.setSleep(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  xSemaphoreTake(got_ip_sem, 0); // drop any stale GOT_IP from earlier
   WiFi.begin(cfg.ssid, cfg.psw);
   // Wait for connection
   uint32_t i = 0;
   while (WiFi.status() != WL_CONNECTED) {
-    vTaskDelay(250);
+    // wake on GOT_IP, or after 250 ms to blink the SSID
+    if (xSemaphoreTake(got_ip_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
+      continue; // re-check status
+    }
     if (i % 4 == 0) {
       wifi_canvas.setTextColor(WHITE);
     } else {

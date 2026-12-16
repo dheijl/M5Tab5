@@ -67,6 +67,8 @@ void setup() {
                SDIO2_RST);
 
   Serial.begin(115200);
+  // bring up the C6 (esp_hosted) in the background while we init the rest
+  start_wifi_early();
   full_cpu_mhz = getCpuFrequencyMhz();
   Serial.printf("CPU %" PRIu32 " MHz, supported: %s\n", full_cpu_mhz,
                 getSupportedCpuFrequencyMhz());

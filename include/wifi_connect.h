@@ -17,6 +17,7 @@
 #define SDIO2_D3  GPIO_NUM_8
 #define SDIO2_RST GPIO_NUM_15
 
+void start_wifi_early();
 void connect_wifi();
 void wifi_scan();
 
