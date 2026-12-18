@@ -48,15 +48,16 @@ constexpr static int32_t UI_MPD_H = 300;
 constexpr static int32_t UI_MPD_INFO_H = 220;
 constexpr static int32_t UI_MPD_PROG_Y = UI_MPD_Y + UI_MPD_INFO_H;
 constexpr static int32_t UI_MPD_PROG_H = UI_MPD_H - UI_MPD_INFO_H;
-// play/pause button, top right of the mpd info area (screen coordinates)
-constexpr static int32_t UI_MPD_BTN_W = 144;
+// menu button (always shown), top right of the mpd info area (screen
+// coordinates)
 constexpr static int32_t UI_MPD_BTN_H = 80;
-constexpr static int32_t UI_MPD_BTN_X = UI_FULL_W - UI_MPD_BTN_W - 8;
-constexpr static int32_t UI_MPD_BTN_Y = UI_MPD_Y + 8;
-// menu button (always shown), left of the play/pause button
 constexpr static int32_t UI_MENU_BTN_W = UI_MPD_BTN_H;
-constexpr static int32_t UI_MENU_BTN_X = UI_MPD_BTN_X - 32 - UI_MENU_BTN_W;
-constexpr static int32_t UI_MENU_BTN_Y = UI_MPD_BTN_Y;
+constexpr static int32_t UI_MENU_BTN_X = UI_FULL_W - UI_MENU_BTN_W - 8;
+constexpr static int32_t UI_MENU_BTN_Y = UI_MPD_Y + 8;
+// play/pause button, left of the menu button
+constexpr static int32_t UI_MPD_BTN_W = 144;
+constexpr static int32_t UI_MPD_BTN_X = UI_MENU_BTN_X - 32 - UI_MPD_BTN_W;
+constexpr static int32_t UI_MPD_BTN_Y = UI_MENU_BTN_Y;
 // the menu covers everything below the status bars
 constexpr static int32_t UI_MENU_Y = UI_MPD_Y;
 constexpr static int32_t UI_MENU_H = 1280 - UI_MENU_Y;

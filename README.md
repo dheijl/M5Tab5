@@ -36,7 +36,7 @@ on when it is shaken.
 | unreachable | red ✕ with the player's name and ip:port (TCP connect failed)            |
 | no response | red clock (connected, but no complete MPD reply)                         |
 
-The play/pause button (top right) acts on a tap while the screen is on.
+The play/pause button (left of the menu button) acts on a tap while the screen is on.
 A tap on a dark screen only wakes it up.
 
 | playing file | playing stream | paused | stopped |
@@ -120,7 +120,7 @@ e.g. `Classics 21|https://radio.rtbf.be/c21/mp3-160/me`.
 
 ## Menu
 
-The menu button (three bars, left of the play/pause button) opens the menu
+The menu button (three bars, top right) opens the menu
 while the screen is on. It is also shown when the player is unreachable, so
 you can switch to another one. The menu covers everything below the status
 bars; tap a row to select it (it lights up briefly).

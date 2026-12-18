@@ -326,6 +326,7 @@ bool mpd_button_hit(const MpdState &st, int32_t x, int32_t y) {
 
 bool menu_button_hit(int32_t x, int32_t y) {
   // a little slack around the button, but not into the play/pause button's
+  // (the 32 px gap holds 16 px play/pause slack + 12 px menu slack)
   return x >= UI_MENU_BTN_X - 12 && x < UI_MENU_BTN_X + UI_MENU_BTN_W + 12 &&
          y >= UI_MENU_BTN_Y - 8 && y < UI_MENU_BTN_Y + UI_MPD_BTN_H + 16;
 }
@@ -457,8 +458,8 @@ void display_mpd_ui(const MPD_PLAYER &player, const MpdState &st,
   constexpr int32_t X0 = 8, X1 = UI_FULL_W - 8;
   constexpr int32_t BTN_X = UI_MPD_BTN_X;
   constexpr int32_t BTN_Y = UI_MPD_BTN_Y - UI_MPD_Y;
-  // header line: left of the menu button
-  const int32_t left_w = UI_MENU_BTN_X - 16 - X0;
+  // header line: left of the play/pause button
+  const int32_t left_w = UI_MPD_BTN_X - 16 - X0;
 
   // state badge and label
   constexpr int32_t ICON = 36;
